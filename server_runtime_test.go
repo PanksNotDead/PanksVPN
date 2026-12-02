@@ -643,6 +643,11 @@ func TestRelayedDeployAdminAllowlist(t *testing.T) {
 }
 
 func TestRelayedDeployReadOnlyCardsReturnCurrentServerState(t *testing.T) {
+	// Раньше тест неявно опирался на глобальную db, оставленную удалённым
+	// тестом Telegram-бота. Теперь база задаётся явно.
+	oldDB := db
+	t.Cleanup(func() { db = oldDB })
+	db = testDatabase("owner-secret", 0)
 	configDir := t.TempDir()
 	if err := os.WriteFile(
 		filepath.Join(configDir, "passwords.json"),
