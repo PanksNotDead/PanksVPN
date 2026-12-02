@@ -125,6 +125,8 @@ type adminServerInfo struct {
 	Traffic                adminTrafficPeriod `json:"traffic"`
 	AdminTraffic           adminTrafficPeriod `json:"admin_traffic"`
 	AdminProfile           AdminProfileEntry  `json:"admin_profile,omitempty"`
+	VKAuth                 *adminVKAuthInfo   `json:"vk_auth,omitempty"`
+	VKAuthDenials          int64              `json:"vk_auth_denials"`
 }
 
 var (
@@ -180,6 +182,7 @@ type adminDeviceInfo struct {
 	TimeZone       string `json:"time_zone,omitempty"`
 	RemoteIP       string `json:"remote_ip,omitempty"`
 	LastSeenAt     int64  `json:"last_seen_at,omitempty"`
+	VKUserID       int64  `json:"vk_user_id,omitempty"`
 }
 
 type adminPasswordInfo struct {
@@ -197,6 +200,7 @@ type adminPasswordInfo struct {
 	DeviceIP        string             `json:"device_ip,omitempty"`
 	DeviceLastSeen  int64              `json:"device_last_seen,omitempty"`
 	BindEventsCount int                `json:"bind_events_count,omitempty"`
+	VKUserID        int64              `json:"vk_user_id,omitempty"`
 	Traffic         adminTrafficPeriod `json:"traffic"`
 	Device          *adminDeviceInfo   `json:"device,omitempty"`
 	BindHistory     []BindHistoryEntry `json:"bind_history,omitempty"`
@@ -405,6 +409,10 @@ func executeAdminCommand(configDir string, loaded *Database, rest []string, wgDe
 		response, err = adminBackupDelete(configDir, rest[1:])
 	case "safe-inspect":
 		response, err = adminSafeInspect(configDir, rest[1:])
+	case "vk-auth-status":
+		response = adminResponse{OK: true, Server: buildAdminServerInfo(configDir, loaded)}
+	case "vk-auth-set":
+		response, err = adminVKAuthSet(configDir, loaded, rest[1:])
 	case "restart":
 		response = adminResponse{OK: true, Message: "Перезапуск сервиса", RestartRequired: true}
 	default:
@@ -1041,6 +1049,8 @@ func buildAdminServerInfo(configDir string, loaded *Database) *adminServerInfo {
 		Traffic:                buildAdminDatabaseTraffic(loaded),
 		AdminTraffic:           buildAdminTrafficPeriod(loaded.AdminTraffic, loaded.AdminDownBytes, loaded.AdminUpBytes),
 		AdminProfile:           buildAdminProfileInfo(loaded),
+		VKAuth:                 buildAdminVKAuthInfo(loaded),
+		VKAuthDenials:          atomic.LoadInt64(&vkAuthDenials),
 	}
 }
 
@@ -1248,6 +1258,7 @@ func buildAdminPasswordInfo(loaded *Database, password string, entry *PasswordEn
 	info.UpBytes = entry.UpBytes
 	info.DeviceID = entry.DeviceID
 	info.BindEventsCount = len(entry.BindHistory)
+	info.VKUserID = entry.VKUserID
 	info.Traffic = buildAdminTrafficPeriod(entry.Traffic, entry.DownBytes, entry.UpBytes)
 	info.BindHistory = append([]BindHistoryEntry(nil), entry.BindHistory...)
 	nowUnix := time.Now().Unix()
@@ -1280,6 +1291,7 @@ func buildAdminDeviceInfo(dev *ClientDevice) adminDeviceInfo {
 		AndroidVersion: dev.AndroidVersion, SDK: dev.SDK, ABI: dev.ABI,
 		AppVersion: dev.AppVersion, Locale: dev.Locale, Country: dev.Country,
 		TimeZone: dev.TimeZone, RemoteIP: dev.RemoteIP, LastSeenAt: dev.LastSeenAt,
+		VKUserID: dev.VKUserID,
 	}
 }
 

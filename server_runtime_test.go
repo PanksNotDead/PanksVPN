@@ -503,7 +503,7 @@ func TestEncodeUpdateAPKChunkResponsePreservesBinaryPayload(t *testing.T) {
 }
 
 func TestParseUpdateAPKChunkRequest(t *testing.T) {
-	assetURL := "https://github.com/Ivan4537/WDTT-Plus/releases/download/v18/app.apk"
+	assetURL := "https://github.com/PanksNotDead/WDTT-Plus/releases/download/v18/app.apk"
 	encodedAssetURL := base64.RawURLEncoding.EncodeToString([]byte(assetURL))
 	digest := strings.Repeat("a", 64)
 	packet := "WDTT_UPDATE_APK1|request-1234|32768|1024|65536|" + digest + "|" +
@@ -532,7 +532,7 @@ func TestDownloadOfficialUpdateAPKVerifiesContent(t *testing.T) {
 		length:      len(payload),
 		size:        int64(len(payload)),
 		sha256:      hex.EncodeToString(digest[:]),
-		downloadURL: "https://github.com/Ivan4537/WDTT-Plus/releases/download/v18/app.apk",
+		downloadURL: "https://github.com/PanksNotDead/WDTT-Plus/releases/download/v18/app.apk",
 	}
 	client := &http.Client{Transport: updateRoundTripFunc(func(httpRequest *http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -561,20 +561,20 @@ func TestDownloadOfficialUpdateAPKVerifiesContent(t *testing.T) {
 }
 
 func TestConvertGitHubReleaseKeepsOnlyOfficialAPKs(t *testing.T) {
-	release := githubUpdateRelease{TagName: "17", HTMLURL: "https://github.com/Ivan4537/WDTT-Plus/releases/tag/v17"}
+	release := githubUpdateRelease{TagName: "17", HTMLURL: "https://github.com/PanksNotDead/WDTT-Plus/releases/tag/v17"}
 	release.Assets = append(release.Assets,
 		struct {
 			Name               string `json:"name"`
 			BrowserDownloadURL string `json:"browser_download_url"`
 			Size               int64  `json:"size"`
 			Digest             string `json:"digest"`
-		}{"WDTT-Plus-v17-arm64-v8a-release.apk", "https://github.com/Ivan4537/WDTT-Plus/releases/download/v17/app.apk", 123, "sha256:abc"},
+		}{"WDTT-Plus-v17-arm64-v8a-release.apk", "https://github.com/PanksNotDead/WDTT-Plus/releases/download/v17/app.apk", 123, "sha256:abc"},
 		struct {
 			Name               string `json:"name"`
 			BrowserDownloadURL string `json:"browser_download_url"`
 			Size               int64  `json:"size"`
 			Digest             string `json:"digest"`
-		}{"server.tar.gz", "https://github.com/Ivan4537/WDTT-Plus/releases/download/v17/server.tar.gz", 456, "sha256:def"},
+		}{"server.tar.gz", "https://github.com/PanksNotDead/WDTT-Plus/releases/download/v17/server.tar.gz", 456, "sha256:def"},
 		struct {
 			Name               string `json:"name"`
 			BrowserDownloadURL string `json:"browser_download_url"`

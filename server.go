@@ -249,6 +249,7 @@ type ClientDevice struct {
 	TimeZone       string `json:"time_zone,omitempty"`
 	RemoteIP       string `json:"remote_ip,omitempty"`
 	LastSeenAt     int64  `json:"last_seen_at,omitempty"`
+	VKUserID       int64  `json:"vk_user_id,omitempty"` // последний подтверждённый VK-аккаунт
 }
 
 type PasswordEntry struct {
@@ -264,6 +265,7 @@ type PasswordEntry struct {
 	Ports          string                   `json:"ports,omitempty"` // "dtls,wg,tun"
 	IsDeactivated  bool                     `json:"is_deactivated,omitempty"`
 	BindHistory    []BindHistoryEntry       `json:"bind_history,omitempty"`
+	VKUserID       int64                    `json:"vk_user_id,omitempty"` // последний подтверждённый VK-аккаунт
 }
 
 type TrafficImport struct {
@@ -321,6 +323,7 @@ type Database struct {
 	AdminTraffic   []TrafficBucket           `json:"admin_traffic,omitempty"`
 	Passwords      map[string]*PasswordEntry `json:"passwords"`
 	Devices        map[string]*ClientDevice  `json:"devices"`
+	VKAuth         *VKAuthConfig             `json:"vk_auth,omitempty"`
 }
 
 type deviceInfoPayload struct {
@@ -1788,7 +1791,9 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 	var releaseWorker func()
 	workerAdmitted := false
 
-	buf := make([]byte, 1600)
+	// GETCONF с VK-токеном и билетом сессии длиннее прежнего, поэтому буфер
+	// первого пакета больше MTU WireGuard-пакета.
+	buf := make([]byte, 4096)
 	// GETCONF is sent immediately after the client handshake. Give it a short
 	// pre-admission window so a new authenticated transport generation can replace
 	// stale leases even when the old generation has filled the worker quota. Regular
@@ -1823,6 +1828,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		deviceID := "unknown"
 		password := ""
 		deviceInfo := deviceInfoPayload{}
+		rawDeviceInfo := ""
 		transportSession := ""
 		var workerRef []pathprobe.Worker
 		if len(parts) > 0 {
@@ -1835,7 +1841,8 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			password = parts[2]
 		}
 		if len(parts) > 3 {
-			deviceInfo = parseDeviceInfoPayload(parts[3])
+			rawDeviceInfo = parts[3]
+			deviceInfo = parseDeviceInfoPayload(rawDeviceInfo)
 		}
 		if len(parts) > 4 {
 			transportSession = strings.TrimSpace(parts[4])
@@ -1852,6 +1859,33 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			_, _ = clientConn.Write([]byte("DENIED:wrong_password"))
 			return
 		}
+
+		// VK-авторизация проверяется до занятия dbMutex: она может обратиться
+		// к VK API. Решение привязано к доступу, устройству и поколению транспорта.
+		dbMutex.Lock()
+		vkConfig := snapshotVKAuthConfigLocked()
+		vkIsMain := password != "" && db != nil && password == db.MainPassword
+		dbMutex.Unlock()
+		vkDecision := authorizeVKAccess(ctx, vkConfig, vkIsMain, vkTicketBinding{
+			DeviceID:         deviceID,
+			AccessKeyID:      wrapKeyID(password),
+			TransportSession: transportSession,
+		}, parseVKAuthPayload(rawDeviceInfo))
+		if vkDecision.Deny != "" {
+			atomic.AddInt64(&vkAuthDenials, 1)
+			_, _ = clientConn.Write([]byte("DENIED:" + vkDecision.Deny))
+			if denials := atomic.LoadInt64(&vkAuthDenials); denials <= 20 || denials%100 == 0 {
+				log.Printf(
+					"[VK] Отказ (%s): доступ %s, устройство %s: %s",
+					vkDecision.Deny,
+					maskPassword(password),
+					deviceLogRef(deviceID),
+					vkDecision.Reason,
+				)
+			}
+			return
+		}
+
 		remoteIP := remoteIPFromAddr(clientConn.RemoteAddr())
 		nowUnix := time.Now().Unix()
 		authorized := false
@@ -1939,7 +1973,17 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			} else {
 				applyDeviceInfo(dev, deviceInfo, remoteIP, nowUnix)
 			}
+			previousEntryVKUserID := int64(0)
+			if entry != nil {
+				previousEntryVKUserID = entry.VKUserID
+			}
 			if dev != nil {
+				if vkDecision.VKUserID > 0 {
+					dev.VKUserID = vkDecision.VKUserID
+					if entry != nil {
+						entry.VKUserID = vkDecision.VKUserID
+					}
+				}
 				if newlyBound {
 					appendBindHistory(entry, BindHistoryEntry{
 						DeviceID:   deviceID,
@@ -1961,6 +2005,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 					if entry != nil {
 						entry.DeviceID = previousDeviceID
 						entry.BindHistory = entry.BindHistory[:previousHistoryLength]
+						entry.VKUserID = previousEntryVKUserID
 					}
 					db.AdminProfile.DeviceIDs = previousAdminDeviceIDs
 					dev = nil
@@ -1971,7 +2016,9 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 				authorized = true
 				snapshot := *dev
 				connDevice = &snapshot
-				configResponse = transportCapabilities() + buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
+				configResponse = transportCapabilities() +
+					vkTicketConfigLine(vkDecision.Ticket) +
+					buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
 			} else {
 				configResponse = "NOCONF"
 			}
@@ -3432,7 +3479,7 @@ func fetchOfficialUpdateMetadata(ctx context.Context, client *http.Client) (rela
 	if releaseMetadata == nil || updateVersionNumber(releaseMetadata.VersionTag) < updateVersionNumber(latestTag) {
 		return relayedUpdateMetadata{
 			VersionTag: latestTag,
-			ReleaseURL: "https://github.com/Ivan4537/WDTT-Plus/tree/" + latestTag,
+			ReleaseURL: "https://github.com/PanksNotDead/WDTT-Plus/tree/" + latestTag,
 			Source:     "tag",
 		}, nil
 	}
@@ -3444,7 +3491,7 @@ func fetchLatestStableGitHubRelease(ctx context.Context, client *http.Client) (g
 	if err := fetchGitHubUpdateJSON(
 		ctx,
 		client,
-		"https://api.github.com/repos/Ivan4537/WDTT-Plus/releases?per_page=30",
+		"https://api.github.com/repos/PanksNotDead/WDTT-Plus/releases?per_page=30",
 		&releases,
 	); err != nil {
 		return githubUpdateRelease{}, err
@@ -3470,7 +3517,7 @@ func fetchLatestGitHubTag(ctx context.Context, client *http.Client) (string, err
 	if err := fetchGitHubUpdateJSON(
 		ctx,
 		client,
-		"https://api.github.com/repos/Ivan4537/WDTT-Plus/tags?per_page=100",
+		"https://api.github.com/repos/PanksNotDead/WDTT-Plus/tags?per_page=100",
 		&tags,
 	); err != nil {
 		return "", err
@@ -3545,7 +3592,7 @@ func isOfficialUpdateAssetURL(rawURL string) bool {
 	parsed, err := url.Parse(rawURL)
 	return err == nil && parsed.Scheme == "https" && parsed.Hostname() == "github.com" && parsed.User == nil &&
 		(parsed.Port() == "" || parsed.Port() == "443") && parsed.RawQuery == "" && parsed.Fragment == "" &&
-		strings.HasPrefix(parsed.EscapedPath(), "/Ivan4537/WDTT-Plus/releases/download/")
+		strings.HasPrefix(parsed.EscapedPath(), "/PanksNotDead/WDTT-Plus/releases/download/")
 }
 
 func updateVersionNumber(value string) int {
