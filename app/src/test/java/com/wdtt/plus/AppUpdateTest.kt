@@ -104,7 +104,7 @@ class AppUpdateTest {
         val safe = AppReleaseAsset(
             name = "WDTT-Plus-v12-universal-release.apk",
             downloadUrl = (
-                "https://github.com/Ivan4537/WDTT-Plus/releases/download/" +
+                "https://github.com/PanksNotDead/WDTT-Plus/releases/download/" +
                     "v12/WDTT-Plus-v12-universal-release.apk"
                 ),
             sizeBytes = 42L,
@@ -112,7 +112,7 @@ class AppUpdateTest {
         )
         val release = AppReleaseInfo(
             versionTag = "v12",
-            releaseUrl = "https://github.com/Ivan4537/WDTT-Plus/releases/tag/v12",
+            releaseUrl = "https://github.com/PanksNotDead/WDTT-Plus/releases/tag/v12",
             source = RemoteVersionSource.Release,
             assets = listOf(safe),
         )
@@ -143,11 +143,11 @@ class AppUpdateTest {
         val parsed = parseRelayedUpdateMetadata(
             """{
                 "version_tag":"17",
-                "release_url":"https://github.com/Ivan4537/WDTT-Plus/releases/tag/v17",
+                "release_url":"https://github.com/PanksNotDead/WDTT-Plus/releases/tag/v17",
                 "source":"release",
                 "assets":[{
                     "name":"WDTT-Plus-v17-arm64-v8a-release.apk",
-                    "download_url":"https://github.com/Ivan4537/WDTT-Plus/releases/download/v17/WDTT-Plus-v17-arm64-v8a-release.apk",
+                    "download_url":"https://github.com/PanksNotDead/WDTT-Plus/releases/download/v17/WDTT-Plus-v17-arm64-v8a-release.apk",
                     "size":12345,
                     "digest":"$digest"
                 }]
@@ -166,7 +166,7 @@ class AppUpdateTest {
             parseRelayedUpdateMetadata(
                 """{
                     "version_tag":"v17",
-                    "release_url":"https://example.com/Ivan4537/WDTT-Plus/releases/tag/v17",
+                    "release_url":"https://example.com/PanksNotDead/WDTT-Plus/releases/tag/v17",
                     "source":"release"
                 }""".trimIndent(),
             ),
@@ -175,7 +175,7 @@ class AppUpdateTest {
         val parsed = parseRelayedUpdateMetadata(
             """{
                 "version_tag":"v17",
-                "release_url":"https://github.com/Ivan4537/WDTT-Plus/releases/tag/v17",
+                "release_url":"https://github.com/PanksNotDead/WDTT-Plus/releases/tag/v17",
                 "source":"release",
                 "assets":[{
                     "name":"evil.apk",
