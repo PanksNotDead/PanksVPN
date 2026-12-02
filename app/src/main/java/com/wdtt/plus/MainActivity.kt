@@ -175,7 +175,7 @@ private sealed interface WdttConnectFlow {
     ) : WdttConnectFlow
     data class Complete(
         val message: String,
-        val title: String = "Подключение WDTT Plus",
+        val title: String = "Подключение PanksVPN",
     ) : WdttConnectFlow
     data class Failed(
         val message: String,
@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
         }
         val documentUri = RemoteContinuationLauncher.callbackDocumentUri(result.resultUri)
         if (documentUri == null) {
-            wdttDeepLinkMessage = "WDTT Plus получил повреждённый результат автоматической настройки."
+            wdttDeepLinkMessage = "PanksVPN получил повреждённый результат автоматической настройки."
             return@registerActivityResultLauncher
         }
         handleRemoteDocument(documentUri)
@@ -259,6 +259,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settingsStore = SettingsStore(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.wdtt.plus.ui.applyDefaultQuickExclusionsForAllProfiles(applicationContext, settingsStore)
+            }
+        }
 
         val contentView = findViewById<android.view.View>(android.R.id.content)
         contentView.viewTreeObserver.addOnPreDrawListener(
@@ -970,7 +975,7 @@ class MainActivity : ComponentActivity() {
                         profile = profile,
                         continuation = continuation,
                         access = access,
-                        message = "Связываемся с WDTT Plus через ещё работающее соединение..."
+                        message = "Связываемся с PanksVPN через ещё работающее соединение..."
                     )
                     val target = RemoteContinuationLauncher.begin(
                         context = this@MainActivity,
@@ -1161,7 +1166,7 @@ class MainActivity : ComponentActivity() {
         val looksLikeJoinLink = trimmed.contains("/call/join/", ignoreCase = true)
         val looksLikeRawHash = Regex("^[A-Za-z0-9_-]{16,512}$").matches(trimmed)
         if (!looksLikeJoinLink && !looksLikeRawHash) {
-            sharedVkHashError = "Данные не распознаны. Поддерживаются ссылка подключения wdtt://, файл или QR WDTT Plus и ссылка ВК-звонка."
+            sharedVkHashError = "Данные не распознаны. Поддерживаются ссылка подключения wdtt://, файл или QR PanksVPN и ссылка ВК-звонка."
             return
         }
         val hash = VkJoinLink.extractHash(sharedText)
@@ -1225,7 +1230,7 @@ private fun RoleSelectionScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        "Как вы будете использовать WDTT Plus?",
+                        "Как вы будете использовать PanksVPN?",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1415,9 +1420,9 @@ private fun PermissionOnboardingScreen(
                     )
                     Text(
                         if (isNotifications) {
-                            "WDTT Plus использует уведомление, чтобы показывать состояние туннеля, ошибки подключения и важные действия вроде капчи. Для полноценной работы приложения без ошибок очень рекомендуется выдать этот доступ."
+                            "PanksVPN использует уведомление, чтобы показывать состояние туннеля, ошибки подключения и важные действия вроде капчи. Для полноценной работы приложения без ошибок очень рекомендуется выдать этот доступ."
                         } else if (batteryFallbackVisible) {
-                            "Системное окно фонового режима не открылось или разрешение не было выдано. Откройте настройки приложения и отключите ограничения батареи для WDTT Plus; это очень рекомендуется для стабильной работы без ошибок."
+                            "Системное окно фонового режима не открылось или разрешение не было выдано. Откройте настройки приложения и отключите ограничения батареи для PanksVPN; это очень рекомендуется для стабильной работы без ошибок."
                         } else {
                             "Фоновый режим помогает туннелю не засыпать при выключенном экране, смене сети и долгой работе VPN. Для полноценной работы приложения без ошибок очень рекомендуется разрешить фоновую работу."
                         },
@@ -1641,7 +1646,7 @@ private fun MainScreen(
                 Toast.makeText(context, updateDownloadStatus, Toast.LENGTH_LONG).show()
             }
         } else if (apkFile != null) {
-            updateDownloadStatus = "Разрешение на установку из WDTT Plus не выдано."
+            updateDownloadStatus = "Разрешение на установку из PanksVPN не выдано."
             Toast.makeText(context, updateDownloadStatus, Toast.LENGTH_LONG).show()
         }
     }
@@ -1649,7 +1654,7 @@ private fun MainScreen(
     fun requestDownloadedUpdateInstall(apkFile: File) {
         pendingUpdateApkPath = apkFile.absolutePath
         if (!canRequestApkInstall(context)) {
-            updateDownloadStatus = "Разрешите установку из WDTT Plus в настройках Android."
+            updateDownloadStatus = "Разрешите установку из PanksVPN в настройках Android."
             val intent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${context.packageName}")
@@ -1706,7 +1711,7 @@ private fun MainScreen(
             DeviceCompatibilityDialog(
                 report = report,
                 title = "Проверка устройства",
-                subtitle = "WDTT Plus нашёл нюансы совместимости. Запуск не блокируется — это предупреждение, чтобы было понятно, куда смотреть при проблемах.",
+                subtitle = "PanksVPN нашёл нюансы совместимости. Запуск не блокируется — это предупреждение, чтобы было понятно, куда смотреть при проблемах.",
                 note = "Первый запуск проверяет только базовую совместимость устройства: Android, ABI, нативный клиент, память и page size. Активен ли VPN сейчас — на этом этапе не важно.",
                 onDismiss = ::dismissStartupDeviceReport
             )
@@ -1730,7 +1735,7 @@ private fun MainScreen(
             DeviceCompatibilityDialog(
                 report = report,
                 title = "Проверка устройства",
-                subtitle = "WDTT Plus нашёл нюансы совместимости. Запуск не блокируется — это предупреждение, чтобы было понятно, куда смотреть при проблемах.",
+                subtitle = "PanksVPN нашёл нюансы совместимости. Запуск не блокируется — это предупреждение, чтобы было понятно, куда смотреть при проблемах.",
                 note = "Первый запуск проверяет только базовую совместимость устройства: Android, ABI, нативный клиент, память и page size. Активен ли VPN сейчас — на этом этапе не важно.",
                 onDismiss = ::dismissStartupDeviceReport
             )
@@ -2189,7 +2194,7 @@ private fun MainScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "В новых версиях WDTT Plus была изменена серверная часть. Для корректной работы приложения с сервером во вкладке «Деплой» выберите «Установить», нажмите «Обновить сервер», затем «Обновить с сохранением».\n\n" +
+                        "В новых версиях PanksVPN была изменена серверная часть. Для корректной работы приложения с сервером во вкладке «Деплой» выберите «Установить», нажмите «Обновить сервер», затем «Обновить с сохранением».\n\n" +
                             "Клиенты, выданные доступы и настройки сохранятся. Установку с нуля выполнять не нужно."
                     )
                     Text(
@@ -2234,7 +2239,7 @@ private fun MainScreen(
         DeviceCompatibilityDialog(
             report = report,
             title = "Проверка устройства",
-            subtitle = "WDTT Plus нашёл нюансы совместимости. Запуск не блокируется — это предупреждение, чтобы было понятно, куда смотреть при проблемах.",
+            subtitle = "PanksVPN нашёл нюансы совместимости. Запуск не блокируется — это предупреждение, чтобы было понятно, куда смотреть при проблемах.",
             note = "Первый запуск проверяет только базовую совместимость устройства: Android, ABI, нативный клиент, память и page size. Активен ли VPN сейчас — на этом этапе не важно.",
             onDismiss = ::dismissStartupDeviceReport
         )
@@ -2500,7 +2505,7 @@ private fun WdttConnectActivationDialog(
                 if (flow is WdttConnectFlow.Complete) {
                     flow.title
                 } else {
-                    "Подключение WDTT Plus"
+                    "Подключение PanksVPN"
                 }
             )
         },
@@ -2783,7 +2788,7 @@ private fun WdttConnectActivationDialog(
                             VK_HASH_AUTO_HELP_TEXT
                         }
                         "restore" -> {
-                            "WDTT Plus безопасно вернёт хеши, ранее сохранённые именно для " +
+                            "PanksVPN безопасно вернёт хеши, ранее сохранённые именно для " +
                                 "этого профиля. Значения других профилей не используются."
                         }
                         else -> {

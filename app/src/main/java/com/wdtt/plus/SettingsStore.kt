@@ -144,7 +144,7 @@ data class WdttDeepLinkValidation(
                 if (parts.hashes.isBlank()) {
                     append("Ссылка wdtt:// распознана. Добавьте свой VK-хеш перед запуском соединения.")
                 } else {
-                    append("Ссылка wdtt:// корректна. WDTT Plus сможет использовать эти данные для подключения.")
+                    append("Ссылка wdtt:// корректна. PanksVPN сможет использовать эти данные для подключения.")
                 }
                 parts?.profileName?.takeIf { it.isNotBlank() }?.let {
                     append("\nНазвание профиля: «")
@@ -492,7 +492,7 @@ object WdttDeepLink {
             if (invalidHashesProvided) {
                 errors += "VK-хеш содержит недопустимые символы. Используйте латинские буквы, цифры, _ и - либо ссылку VK-звонка."
             } else if (allowMissingHashes) {
-                warnings += "VK-хеши ещё не заполнены. Добавьте их в WDTT Plus перед запуском соединения."
+                warnings += "VK-хеши не заполнены: войдите в VK в PanksVPN, и хеш звонка создастся автоматически."
             } else {
                 errors += "Нет рабочего VK-хеша. Нужен хеш из латинских букв, цифр, _ или - либо ссылка VK-звонка."
             }
@@ -865,7 +865,7 @@ class SettingsStore(context: Context) {
         private val INTERFACE_ROLE_BEFORE_REMOTE_PROFILE =
             stringPreferencesKey("interface_role_before_remote_profile")
         private val PERMISSION_ONBOARDING_COMPLETE = booleanPreferencesKey("permission_onboarding_complete")
-        private const val VPN_PROFILE_COUNT = 3
+        internal const val VPN_PROFILE_COUNT = 3
 
         private val PROFILE_STRING_KEYS: List<Preferences.Key<String>> = listOf(
             TRANSPORT_EXPERIMENT,
@@ -3993,6 +3993,34 @@ class SettingsStore(context: Context) {
             packages.addAll(sanitizeVpnRoutingPackages(newPackages, appContext.packageName))
             addedCount = packages.size - before
             prefs[key] = packages.sorted().joinToString(",")
+        }
+        return addedCount
+    }
+
+    /**
+     * PanksVPN: в режиме ЧС быстрые исключения добавляются автоматически один
+     * раз на профиль. Пользователь потом убирает лишнее, и удалённые
+     * приложения больше не возвращаются. Возвращает null, если уже применено.
+     */
+    suspend fun applyDefaultQuickExclusionsOnce(
+        newPackages: Set<String>,
+        profileIndex: Int,
+    ): Int? {
+        var addedCount: Int? = null
+        val profile = profileIndex.coerceIn(0, VPN_PROFILE_COUNT - 1)
+        val doneKey = booleanPreferencesKey("panks_quick_exclusions_applied_$profile")
+        dataStore.edit { prefs ->
+            if (prefs[doneKey] == true) return@edit
+            val key = getProfileKey(BLACKLIST_APPS, profile)
+            val packages = sanitizeVpnRoutingPackages(
+                decodeStoredVpnPackages(prefs[key].orEmpty()),
+                appContext.packageName,
+            ).toMutableSet()
+            val before = packages.size
+            packages.addAll(sanitizeVpnRoutingPackages(newPackages, appContext.packageName))
+            addedCount = packages.size - before
+            prefs[key] = packages.sorted().joinToString(",")
+            prefs[doneKey] = true
         }
         return addedCount
     }

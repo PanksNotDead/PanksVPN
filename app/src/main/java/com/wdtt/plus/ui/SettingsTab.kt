@@ -142,10 +142,9 @@ import com.wdtt.plus.DEFAULT_HTTP_CONNECT_PORT
 import com.wdtt.plus.SOCKS5_LOOPBACK_HOST
 import com.wdtt.plus.ManlCaptchaWebViewManager
 import com.wdtt.plus.MainActivity
+import com.wdtt.plus.vk.VkCallHashCreator
 import com.wdtt.plus.vk.VkCallLoginActivity
 import com.wdtt.plus.vk.VkCallSessionStore
-import com.wdtt.plus.vk.VkServerAuthStore
-import com.wdtt.plus.vk.VkServerLoginActivity
 import com.wdtt.plus.LocalContinuationCancelledException
 import com.wdtt.plus.LocalContinuationExtensions
 import com.wdtt.plus.NativeClientStartupSecrets
@@ -259,16 +258,11 @@ internal fun resolveConnectionInputMethod(
     hasStoredLink: Boolean,
     hasManualConnection: Boolean,
     userInterface: Boolean,
-): String = when (savedMethod) {
-    "link" -> "link"
-    "manual" -> "manual"
-    else -> when {
-        hasStoredLink -> "link"
-        hasManualConnection -> "manual"
-        userInterface -> "link"
-        else -> "manual"
-    }
-}
+): String =
+    // PanksVPN: пользователь подключается только по ссылке WDTT. Ручное
+    // подключение остаётся лишь внутренним источником, который создаёт сам
+    // деплой сервера или импорт, — его не нужно ломать после обновления.
+    if (!hasStoredLink && hasManualConnection && savedMethod != "link") "manual" else "link"
 
 internal fun hasTunnelConnectionSource(
     linkMode: Boolean,
@@ -414,7 +408,7 @@ internal fun resolveTunnelStartReadiness(
             add(
                 TunnelStartIssue(
                     TunnelStartIssueTarget.HASHES,
-                    if (hashesInvalid) "исправьте ВК-хеши" else "добавьте хотя бы один ВК-хеш",
+                    if (hashesInvalid) "исправьте ВК-хеши" else "войдите в VK — хеш звонка создастся сам",
                 )
             )
         }
@@ -897,7 +891,7 @@ fun SettingsTabContent(
             } else {
                 TunnelManager.reportConnectionIssue(
                     "VPN-разрешение не выдано",
-                    "Разрешите WDTT Plus создать VPN-подключение в системном окне Android и нажмите «Подключить» ещё раз."
+                    "Разрешите PanksVPN создать VPN-подключение в системном окне Android и нажмите «Подключить» ещё раз."
                 )
                 TunnelManager.clearTransition()
                 Toast.makeText(context, "VPN-разрешение не выдано", Toast.LENGTH_SHORT).show()
@@ -985,45 +979,69 @@ fun SettingsTabContent(
         }
     }
 
-    // Вход через VK для сервера с режимом «пароль + VK». После успешного входа
-    // подключение запускается заново: новый Go-клиент получит токен при старте.
-    val vkServerLoginLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            TunnelManager.clearConnectionIssue(ConnectionIssueKind.VK_AUTH)
-            if (!TunnelManager.running.value) checkAccessAndStart()
-        }
-    }
-
     // Вход в VK для звонков: VK запретил анонимный вход, поэтому приложение
     // входит в звонок от аккаунта пользователя.
     var vkCallLoggedIn by remember { mutableStateOf(VkCallSessionStore(context).isLoggedIn()) }
+    // PanksVPN: после входа в VK пользователь сам создаёт себе звонок, и его хеш
+    // сохраняется в активный профиль. Запуск — после перерисовки с новым хешем.
+    var vkHashCreating by remember { mutableStateOf(false) }
+    var startAfterVkHash by remember { mutableStateOf(false) }
+
+    fun createOwnVkHash(startAfter: Boolean) {
+        if (vkHashCreating) return
+        val cookie = VkCallSessionStore(context).header()
+        if (cookie.isEmpty()) return
+        vkHashCreating = true
+        scope.launch {
+            try {
+                Toast.makeText(context, "Создаю звонок VK для подключения…", Toast.LENGTH_SHORT).show()
+                val hash = withContext(Dispatchers.IO) { VkCallHashCreator.create(cookie) }
+                val profile = activeProfile
+                if (wdttLinkMode) settingsStore.materializeActiveLinkProfile()
+                settingsStore.saveVkHashesForProfile(profile, listOf(hash))
+                Toast.makeText(context, "Хеш звонка создан и добавлен в профиль.", Toast.LENGTH_SHORT).show()
+                if (startAfter) startAfterVkHash = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: VkCallHashCreator.LoginRequired) {
+                VkCallSessionStore(context).clear()
+                vkCallLoggedIn = false
+                Toast.makeText(context, error.message, Toast.LENGTH_LONG).show()
+            } catch (error: Throwable) {
+                Toast.makeText(
+                    context,
+                    "Не удалось создать звонок VK: ${error.message ?: error.javaClass.simpleName}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                vkHashCreating = false
+            }
+        }
+    }
+
     val vkCallLoginLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         vkCallLoggedIn = VkCallSessionStore(context).isLoggedIn()
         if (result.resultCode == android.app.Activity.RESULT_OK && vkCallLoggedIn) {
             TunnelManager.clearConnectionIssue(ConnectionIssueKind.VK_CALL_LOGIN)
+            if (validHashes.isEmpty()) {
+                createOwnVkHash(startAfter = !TunnelManager.running.value)
+            } else if (!TunnelManager.running.value) {
+                checkAccessAndStart()
+            }
+        }
+    }
+
+    LaunchedEffect(startAfterVkHash, validHashes) {
+        if (startAfterVkHash && validHashes.isNotEmpty()) {
+            startAfterVkHash = false
             if (!TunnelManager.running.value) checkAccessAndStart()
         }
     }
 
     fun openVkCallLogin() {
         vkCallLoginLauncher.launch(VkCallLoginActivity.intent(context))
-    }
-
-    fun openVkServerLogin(chooseAccount: Boolean) {
-        val app = VkServerAuthStore(context).app()
-        if (app == null) {
-            Toast.makeText(
-                context,
-                "Сервер ещё не сообщил ID VK-приложения. Нажмите «Подключить» — при необходимости вход откроется отсюда.",
-                Toast.LENGTH_LONG,
-            ).show()
-            return
-        }
-        vkServerLoginLauncher.launch(VkServerLoginActivity.intent(context, app, chooseAccount))
     }
 
     fun openHashesSettings() {
@@ -1171,7 +1189,7 @@ fun SettingsTabContent(
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(
                     ClipData.newPlainText(
-                        cachedRemoteAction.clipboardLabel.ifBlank { "WDTT Plus" },
+                        cachedRemoteAction.clipboardLabel.ifBlank { "PanksVPN" },
                         cachedRemoteAction.payload,
                     )
                 )
@@ -1476,12 +1494,12 @@ fun SettingsTabContent(
         SettingsHelpDialog(
             title = "Режимы работы",
             paragraphs = listOf(
-                "VPN\nWDTT Plus создаёт системный VPN Android и сам направляет трафик приложений через профиль. Это самый простой вариант, но он занимает единственный VPN-слот устройства.",
+                "VPN\nPanksVPN создаёт системный VPN Android и сам направляет трафик приложений через профиль. Это самый простой вариант, но он занимает единственный VPN-слот устройства.",
                 "ПРОКСИ\nНе занимает системный VPN-слот. Доступны SOCKS5, HTTP CONNECT и «Авто»: последний принимает оба протокола на одном порту. Адрес нужно указать во внешнем приложении вручную.",
                 "SOCKS5\nРекомендуется для внешних VPN-клиентов и программ, создающих прокси-цепочки. Например: v2rayNG, NekoBox и Exclave. TCP работает всегда, а UDP — через включаемый UDP ASSOCIATE.",
                 "HTTP CONNECT\nСовместимый TCP-прокси для браузеров и программ без SOCKS5. UDP, QUIC и ICMP он не передаёт. В VPN-клиентах системный DNS и полноценный интернет через HTTP не гарантируются — для них выберите SOCKS5 с UDP.",
                 "Доступ к прокси\n«Оба» одновременно публикует прокси на 127.0.0.1 и конкретном частном адресе телефона. «Устройство» оставляет только 127.0.0.1, а «Сеть» — только Wi-Fi или точку доступа. Любой доступ к сети ограничен ближайшей подсетью и требует логин с паролем. Прокси не шифрует участок до телефона, поэтому используйте его только в доверенной сети.",
-                "Цепочка без циклов\nОбязательно исключите WDTT Plus (com.wdtt.plus) из маршрутизации внешнего VPN-клиента. Иначе он перехватит транспорт WDTT, отправит его обратно в этот же прокси, интернет пропадёт, а счётчик быстро вырастет. При обнаружении такого цикла WDTT Plus остановит прокси. После исправления настройки запустите оба соединения снова.",
+                "Цепочка без циклов\nОбязательно исключите PanksVPN (com.wdtt.plus) из маршрутизации внешнего VPN-клиента. Иначе он перехватит транспорт WDTT, отправит его обратно в этот же прокси, интернет пропадёт, а счётчик быстро вырастет. При обнаружении такого цикла PanksVPN остановит прокси. После исправления настройки запустите оба соединения снова.",
                 "Ограничения\nПрокси маршрутизируют IPv4. SOCKS5 UDP-фрагментация и raw IP/ICMP не поддерживаются; обычный UDP через UDP ASSOCIATE работает.",
             ),
             highlightedParagraphIndices = setOf(4),
@@ -2057,7 +2075,11 @@ fun SettingsTabContent(
                             if (userConnectionMethod == "link") openUserLinkEditor()
                             else openUserManualEditor()
                         }
-                        TunnelStartIssueTarget.HASHES -> openHashesSettings()
+                        TunnelStartIssueTarget.HASHES -> when {
+                            validHashes.isNotEmpty() -> openHashesSettings()
+                            VkCallSessionStore(context).isLoggedIn() -> createOwnVkHash(startAfter = true)
+                            else -> openVkCallLogin()
+                        }
                         TunnelStartIssueTarget.PARAMETERS -> showLaunchParameters = true
                         TunnelStartIssueTarget.PROXY_SETTINGS -> showSocksSettings = true
                         null -> Unit
@@ -2129,11 +2151,17 @@ fun SettingsTabContent(
                     )
                 }
                 if (vkCallLoggedIn) {
-                    TextButton(onClick = {
-                        VkCallSessionStore(context).clear()
-                        vkCallLoggedIn = false
-                        Toast.makeText(context, "Вход в VK для звонков удалён", Toast.LENGTH_SHORT).show()
-                    }) { Text("Выйти") }
+                    Column(horizontalAlignment = Alignment.End) {
+                        TextButton(
+                            onClick = { createOwnVkHash(startAfter = false) },
+                            enabled = !vkHashCreating && !tunnelRunning,
+                        ) { Text(if (vkHashCreating) "Создаю…" else "Новый хеш") }
+                        TextButton(onClick = {
+                            VkCallSessionStore(context).clear()
+                            vkCallLoggedIn = false
+                            Toast.makeText(context, "Вход в VK для звонков удалён", Toast.LENGTH_SHORT).show()
+                        }) { Text("Выйти") }
+                    }
                 } else {
                     OutlinedButton(onClick = { openVkCallLogin() }) { Text("Войти в VK") }
                 }
@@ -2176,34 +2204,6 @@ fun SettingsTabContent(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Войти в VK")
-                        }
-                    }
-                    if (issue.kind == ConnectionIssueKind.VK_AUTH) {
-                        val vkSession = remember(issue) { VkServerAuthStore(context).session() }
-                        if (vkSession != null) {
-                            Text(
-                                text = "Сейчас выполнен вход: id${vkSession.userId}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (issue.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { openVkServerLogin(chooseAccount = vkSession != null) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (vkSession != null) "Войти в другой VK-аккаунт" else "Войти через VK")
-                        }
-                        if (vkSession != null) {
-                            TextButton(
-                                onClick = {
-                                    VkServerAuthStore(context).clearToken()
-                                    TunnelManager.clearConnectionIssue(ConnectionIssueKind.VK_AUTH)
-                                    Toast.makeText(context, "Вход через VK для сервера удалён", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Выйти из VK для сервера")
-                            }
                         }
                     }
                 }
@@ -2332,7 +2332,7 @@ fun SettingsTabContent(
                 "Настройка сервера\nНастройка доступна, если в активном профиле «Деплой» по значку ключа указан адрес сервера и выбран рабочий вход по SSH: пароль либо корректный приватный ключ. Если данных не хватает, рядом с переключателем указана точная причина.",
                 "Расположение сервера\nВероятнее всего, нужен иностранный сервер за пределами РФ — российский сервер может встретить те же ограничения доступа к Cloudflare.",
                 "Доступность SSH\nSSH-сервер должен быть доступен из текущей сети и разрешать TCP-переадресацию.",
-                "Как это работает\nНа сервер ничего не устанавливается. WDTT Plus временно использует стандартную SSH-переадресацию только для HTTPS-запросов регистрации; сертификат Cloudflare проверяется сквозным TLS. Cloudflare видит IP сервера, а владелец сервера — факт соединения и объём, но не содержимое HTTPS.",
+                "Как это работает\nНа сервер ничего не устанавливается. PanksVPN временно использует стандартную SSH-переадресацию только для HTTPS-запросов регистрации; сертификат Cloudflare проверяется сквозным TLS. Cloudflare видит IP сервера, а владелец сервера — факт соединения и объём, но не содержимое HTTPS.",
                 "Порядок попыток\nСначала приложение всё равно пробует прямые безопасные HTTPS-пути. К SSH оно переходит только при сбое до отправки регистрационных данных, поэтому запрос не дублируется небезопасным образом. Ошибка SSH записывается в журнал, а незавершённая регистрация не сохраняется.",
                 "После регистрации\nПосле успешной регистрации SSH-выход закрывается, а данные WARP сохраняются в приватном хранилище. Пока сохранённая регистрация корректна, приложение не создаёт новую и регистрация по SSH не требуется — даже после перезапуска или временного выключения MASQUE."
             ),
@@ -2358,7 +2358,7 @@ fun SettingsTabContent(
             ) {
                 append("условиями Cloudflare")
             }
-            append(" и разрешаете WDTT Plus зарегистрировать отдельное устройство WARP.")
+            append(" и разрешаете PanksVPN зарегистрировать отдельное устройство WARP.")
         }
         BoundedAlertDialog(
             onDismissRequest = { showRtMasqueConsent = false },
@@ -2463,23 +2463,23 @@ internal fun proxyAccessInstructions(
     return when (normalizedAccess) {
         PROXY_ACCESS_BOTH -> listOf(
             "Прокси одновременно доступен на этом телефоне и в текущей частной сети.",
-            "Сохраните настройки и запустите режим ПРОКСИ в WDTT Plus.",
+            "Сохраните настройки и запустите режим ПРОКСИ в PanksVPN.",
             "На этом телефоне используйте 127.0.0.1:$port, а на втором устройстве — ${address ?: "локальный адрес телефона"}:$port.",
-            "В клиенте выберите $protocol. Изменение сетевого адреса WDTT Plus применит автоматически.",
+            "В клиенте выберите $protocol. Изменение сетевого адреса PanksVPN применит автоматически.",
             credentials,
             protocolNote,
         )
         PROXY_ACCESS_LAN -> listOf(
             "Подключите второе устройство к той же Wi-Fi-сети или к точке доступа этого телефона.",
-            "Сохраните настройки и запустите режим ПРОКСИ в WDTT Plus.",
+            "Сохраните настройки и запустите режим ПРОКСИ в PanksVPN.",
             "На втором устройстве откройте настройки прокси нужного приложения и выберите $protocol.",
             "Укажите адрес ${address ?: "телефона в локальной сети"} и порт $port. Не используйте 127.0.0.1 на втором устройстве.",
             credentials,
             protocolNote,
         )
         else -> listOf(
-            "Сохраните настройки и запустите режим ПРОКСИ в WDTT Plus.",
-            "Если прокси подключается к другому VPN-клиенту, исключите WDTT Plus (com.wdtt.plus) из маршрутизации этого VPN.",
+            "Сохраните настройки и запустите режим ПРОКСИ в PanksVPN.",
+            "Если прокси подключается к другому VPN-клиенту, исключите PanksVPN (com.wdtt.plus) из маршрутизации этого VPN.",
             "В нужном приложении на этом телефоне откройте его собственные настройки прокси и выберите $protocol.",
             "Укажите адрес 127.0.0.1 и порт $port.",
             credentials,
@@ -2625,9 +2625,9 @@ private fun ProxySettingsDialog(
                 "Оба — рекомендуемый вариант\nПрокси одновременно доступен приложениям телефона на 127.0.0.1 и устройствам в текущей частной сети. Если Wi-Fi или точка доступа пока не найдены, адрес телефона продолжит работать.",
                 "Устройство — для приложений на этом телефоне\nСохраните настройки, запустите ПРОКСИ, затем в самом нужном приложении выберите SOCKS5 или HTTP CONNECT и укажите 127.0.0.1 с показанным портом. Общей автоматической настройки для произвольных приложений в Android нет.",
                 "Сеть — для другого устройства\nПодключите его к той же Wi‑Fi-сети или к точке доступа телефона. Сохраните настройки и запустите ПРОКСИ. На другом устройстве укажите показанный адрес телефона, порт, логин и пароль. Адрес 127.0.0.1 там использовать нельзя.",
-                "Что приложение делает автоматически\nWDTT Plus определяет безопасный локальный адрес, создаёт пароль и позволяет скопировать весь набор настроек. Вставить их в произвольное стороннее приложение автоматически Android не позволяет.",
+                "Что приложение делает автоматически\nPanksVPN определяет безопасный локальный адрес, создаёт пароль и позволяет скопировать весь набор настроек. Вставить их в произвольное стороннее приложение автоматически Android не позволяет.",
                 "Быстрый импорт\nПосле запуска ПРОКСИ нажмите значок копирования в карточке режима работы. Затем выберите во внешнем приложении импорт подключения из буфера обмена. Ссылка содержит адрес, порт и, если включены, логин с паролем.",
-                "Если на этом телефоне используется другой VPN\nВ его настройках приложений исключите WDTT Plus (com.wdtt.plus) из VPN-маршрутизации. Без исключения получается цикл: внешний VPN возвращает транспорт WDTT в тот же прокси. WDTT Plus распознаёт это состояние и останавливает прокси, чтобы не расходовать гигабайты трафика.",
+                "Если на этом телефоне используется другой VPN\nВ его настройках приложений исключите PanksVPN (com.wdtt.plus) из VPN-маршрутизации. Без исключения получается цикл: внешний VPN возвращает транспорт WDTT в тот же прокси. PanksVPN распознаёт это состояние и останавливает прокси, чтобы не расходовать гигабайты трафика.",
                 "Безопасность\nДля локального доступа логин и пароль обязательны. Сам прокси не шифрует участок между другим устройством и телефоном — используйте только доверенную сеть и не передавайте пароль посторонним.",
                 "Проверка сети\nЕсли частная сеть не найдена, включите Wi‑Fi или точку доступа и нажмите маленький значок обновления рядом со статусом. Во время работы ПРОКСИ новый сетевой адрес применяется автоматически.",
             ),
@@ -2640,7 +2640,7 @@ private fun ProxySettingsDialog(
         SettingsHelpDialog(
             title = "Протокол прокси",
             paragraphs = listOf(
-                "Авто — рекомендуемый вариант\nSOCKS5 и HTTP CONNECT принимаются на одном адресе и порту. Протокол выбирает клиент в своих настройках, а WDTT Plus надёжно распознаёт его рукопожатие. SOCKS5 получает TCP и UDP, HTTP — TCP.",
+                "Авто — рекомендуемый вариант\nSOCKS5 и HTTP CONNECT принимаются на одном адресе и порту. Протокол выбирает клиент в своих настройках, а PanksVPN надёжно распознаёт его рукопожатие. SOCKS5 получает TCP и UDP, HTTP — TCP.",
                 "SOCKS5\nУниверсальный и рекомендуемый вариант для внешних VPN-клиентов и программ, создающих прокси-цепочки. Например: v2rayNG, NekoBox и Exclave. Передаёт TCP, а при включённом UDP ASSOCIATE — и обычный UDP-трафик.",
                 "HTTP\nНа кнопке используется короткое название, полный режим — HTTP CONNECT. Он передаёт только TCP. Настройка удалённого DoH или DoT во внешнем VPN-клиенте сама по себе не гарантирует, что системный DNS пойдёт через этот прокси.",
                 "Что выбрать\nАвто подходит для совместного использования разными клиентами. Для строгой конфигурации выберите отдельный SOCKS5 или HTTP. В отдельном SOCKS5 можно отключить UDP ASSOCIATE.",
@@ -2854,7 +2854,7 @@ private fun ProxySettingsDialog(
                 }
                 if (includesDevice) {
                     Text(
-                        "С другим VPN обязательно исключите WDTT Plus из его маршрутизации.",
+                        "С другим VPN обязательно исключите PanksVPN из его маршрутизации.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary,
                     )
@@ -3273,7 +3273,7 @@ private fun ProxyCopyDialog(
                     options.none { it.accessLabel == "Сеть" }
                 ) {
                     Text(
-                        "Локальная сеть сейчас недоступна. После подключения Wi-Fi или включения точки доступа WDTT Plus автоматически добавит сетевой адрес; 127.0.0.1 продолжает работать.",
+                        "Локальная сеть сейчас недоступна. После подключения Wi-Fi или включения точки доступа PanksVPN автоматически добавит сетевой адрес; 127.0.0.1 продолжает работать.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary,
                     )
@@ -5205,7 +5205,7 @@ internal enum class BulkVkHashPasteMode {
 internal const val VK_HASH_AUTO_HELP_TEXT =
     "Войдите в ВК и подтвердите доступ, если потребуется. Если вход уже сохранён, " +
         "проверьте имя аккаунта и нажмите «Продолжить». Для смены аккаунта выберите «Выйти из ВК».\n\n" +
-        "WDTT Plus получит четыре ВК-хеша и сохранит их в выбранном профиле. " +
+        "PanksVPN получит четыре ВК-хеша и сохранит их в выбранном профиле. " +
         "Дождитесь сообщения о завершении — заполнять поля вручную не нужно."
 
 internal fun localizeVkUiText(value: String): String {
@@ -5352,7 +5352,7 @@ private fun CompactTunnelProfileCard(
     val density = LocalDensity.current
     val titleWidth = with(density) {
         textMeasurer.measure(
-            text = "Способ подключения",
+            text = "Ссылка WDTT",
             style = titleStyle,
             maxLines = 1,
             softWrap = false,
@@ -5382,7 +5382,7 @@ private fun CompactTunnelProfileCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Способ подключения",
+                    "Ссылка WDTT",
                     modifier = Modifier.weight(1f),
                     style = titleStyle,
                     maxLines = 1,
@@ -5391,7 +5391,7 @@ private fun CompactTunnelProfileCard(
                     else MaterialTheme.colorScheme.onSurface,
                 )
                 TextButton(
-                    onClick = if (connectionMethod == "link") onAddLinkClick else onManualClick,
+                    onClick = onAddLinkClick,
                     enabled = enabled,
                     modifier = Modifier.height(36.dp).remoteIconButtonFocus(enabled = enabled),
                     contentPadding = PaddingValues(
@@ -5414,37 +5414,6 @@ private fun CompactTunnelProfileCard(
                     }
                 }
             }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .clip(RoundedCornerShape(24.dp)),
-        ) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                listOf("link" to "Ссылка WDTT", "manual" to "Вручную")
-                    .forEachIndexed { index, (mode, label) ->
-                        SegmentedButton(
-                            selected = connectionMethod == mode,
-                            enabled = enabled,
-                            onClick = { onConnectionMethodChange(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(index, 2),
-                            icon = {
-                                StableSegmentedButtonIcon(selected = connectionMethod == mode)
-                            },
-                        ) {
-                            Text(label, textAlign = TextAlign.Center)
-                        }
-                    }
-            }
-            VerticalDivider(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
-            )
         }
     }
 }
@@ -5821,7 +5790,7 @@ private fun UserWdttLinkDialog(
                         FullWidthFieldMessage(
                             text = when {
                                 remoteDocument ->
-                                    "Короткая ссылка откроет обновление в WDTT Plus."
+                                    "Короткая ссылка откроет обновление в PanksVPN."
                                 remoteUpdateOnly ->
                                     "Вставьте короткую HTTPS-ссылку обновления."
                                 parsed == null -> validation.userMessage()
@@ -5864,7 +5833,7 @@ private fun UserWdttLinkDialog(
                         if (remoteUpdateOnly) {
                             "Ссылка предназначена только для этого профиля и устройства — не публикуйте её."
                         } else {
-                            "Ссылку также можно отправить в WDTT Plus через системное меню «Поделиться». Она содержит пароль подключения — не публикуйте её."
+                            "Ссылку также можно отправить в PanksVPN через системное меню «Поделиться». Она содержит пароль подключения — не публикуйте её."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -5941,7 +5910,7 @@ private fun RemoteUpdateHelpDialog(
                     Text(
                         cachedAction.helpIntro.ifBlank {
                             ("Обычно профиль обновляется автоматически. Это меню понадобится, "
-                                + "если короткая ссылка не открыла WDTT Plus."
+                                + "если короткая ссылка не открыла PanksVPN."
                             )
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -5950,7 +5919,7 @@ private fun RemoteUpdateHelpDialog(
                     Text(
                         cachedAction.helpSteps.ifBlank {
                             ("1. Откройте полученную короткую HTTPS-ссылку на телефоне с "
-                                + "WDTT Plus.\n\n"
+                                + "PanksVPN.\n\n"
                                 + "2. Если приложение не открылось автоматически, скопируйте "
                                 + "эту же ссылку, вставьте её в поле «Ссылка обновления» и "
                                 + "нажмите «Сохранить подключение».\n\n"
@@ -6375,7 +6344,7 @@ fun HashesDialog(
                 val deviceId = settingsStore.getOrCreateConnectDeviceId()
                 val localDocument = settingsStore.remoteActionProfileDocument(profileIndex)
                 if (LocalContinuationExtensions.available && activity != null) {
-                    remoteActionMessage = "Связываемся с WDTT Plus через ещё работающее соединение..."
+                    remoteActionMessage = "Связываемся с PanksVPN через ещё работающее соединение..."
                     val target = RemoteContinuationLauncher.begin(
                         context = context,
                         capability = remoteContinuation,
@@ -6441,7 +6410,7 @@ fun HashesDialog(
                     }
                     remoteActionMessage = remoteAction?.successMessage
                         ?.takeIf { it.isNotBlank() }
-                        ?: "Страница открыта. Завершите действие и вернитесь в WDTT Plus."
+                        ?: "Страница открыта. Завершите действие и вернитесь в PanksVPN."
                 }
             } catch (_: LocalContinuationCancelledException) {
                 remoteActionMessage = remoteAction?.cancelledMessage
@@ -6866,7 +6835,7 @@ fun HashesDialog(
                     }
 
                     Text(
-                        "Для создания ссылок нужна краткая защищённая связь с WDTT Plus. Если она временно недоступна, вход ВК останется сохранён — действие можно продолжить позже без повторной авторизации.",
+                        "Для создания ссылок нужна краткая защищённая связь с PanksVPN. Если она временно недоступна, вход ВК останется сохранён — действие можно продолжить позже без повторной авторизации.",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -6983,7 +6952,7 @@ fun HashesDialog(
                             FlexibleButtonText("Вставить", fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
-                            onClick = { copyVkHashesToClipboard(context, "ВК-хеши WDTT Plus", copiedHashesText) },
+                            onClick = { copyVkHashesToClipboard(context, "ВК-хеши PanksVPN", copiedHashesText) },
                             modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                             shape = RoundedCornerShape(14.dp),
                             enabled = copiedHashesText.isNotBlank(),
@@ -7164,7 +7133,7 @@ private fun VkHashesInstructionDialog(
         VkHashInstructionStep(1, "Откройте приложение ВК или ВК Звонки.")
         VkHashInstructionStep(2, "Создайте либо откройте групповой звонок.")
         VkHashInstructionStep(3, "Нажмите приглашение участников и выберите «Поделиться ссылкой».")
-        VkHashInstructionStep(4, "В системном меню Android выберите WDTT Plus.")
+        VkHashInstructionStep(4, "В системном меню Android выберите PanksVPN.")
         VkHashInstructionStep(5, "Приложение извлечёт хэш и добавит его в первое свободное поле активного профиля.")
         VkHashInstructionStep(6, "Для дополнительных хэшей повторите действия с другими звонками. Можно использовать до четырёх хэшей.")
 

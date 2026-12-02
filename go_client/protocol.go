@@ -47,9 +47,6 @@ func parseConfigResponse(resp string) (string, error) {
 
 	if strings.HasPrefix(resp, "DENIED:") {
 		reason := strings.TrimPrefix(resp, "DENIED:")
-		if message, _, ok := vkAuthDenial(reason); ok {
-			return "", errors.New(message)
-		}
 		switch reason {
 		case "wrong_password":
 			return "", fmt.Errorf("FATAL_AUTH: неверный пароль подключения")
@@ -72,7 +69,7 @@ func RequestConfig(
 	worker ...pathprobe.Worker,
 ) (string, error) {
 	payload := fmt.Sprintf("GETCONF:%s|%s|%s", localPort, deviceID, password)
-	safeDeviceInfo := strings.ReplaceAll(strings.TrimSpace(withVKAuthDeviceInfo(deviceInfo)), "|", " ")
+	safeDeviceInfo := strings.ReplaceAll(strings.TrimSpace(deviceInfo), "|", " ")
 	safeTransportSession := normalizeTransportSession(transportSession)
 	if safeDeviceInfo != "" || safeTransportSession != "" {
 		payload += "|" + safeDeviceInfo
@@ -101,9 +98,5 @@ func RequestConfig(
 		return "", fmt.Errorf("чтение ответа конфига: %w", err)
 	}
 
-	conf, err := parseConfigResponse(string(b[:n]))
-	if err != nil {
-		return "", err
-	}
-	return consumeVKTicket(conf), nil
+	return parseConfigResponse(string(b[:n]))
 }

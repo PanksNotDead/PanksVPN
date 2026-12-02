@@ -2097,7 +2097,7 @@ fun DeployTab(
                     kotlinx.coroutines.delay(DEPLOY_READY_HOLD_MS)
                     DeployManager.stopDeploy("success")
                     TunnelManager.addDeploySuccessLog(
-                        "Деплой успешно завершён. Серверная часть WDTT Plus " +
+                        "Деплой успешно завершён. Серверная часть PanksVPN " +
                             "${DeployManager.installedServerVersion.value}, сервис активен."
                     )
                     successProfile = deployProfile
@@ -3735,7 +3735,7 @@ fun DeployTab(
                     onDismiss = { outboundDialog = null },
                     onValidate = { config ->
                         outboundStatus = validateWireGuardConfigText(config).fold(
-                            onSuccess = { "Файл подходит: WDTT Plus применит его как VPN/WireGuard-выход только для WDTT-пользователей, включая собственный WARP/WARP+ WireGuard-конфиг; обычный интернет сервера не изменится." },
+                            onSuccess = { "Файл подходит: PanksVPN применит его как VPN/WireGuard-выход только для WDTT-пользователей, включая собственный WARP/WARP+ WireGuard-конфиг; обычный интернет сервера не изменится." },
                             onFailure = { "Ошибка VPN/WireGuard-файла: ${it.message}" }
                         )
                         outboundStatusOwner = OutboundDialog.ImportedWireGuard.name
@@ -4521,7 +4521,7 @@ private fun DeploySuccessBanner(successCountdown: Int, serverVersion: String, op
                 )
                 Text(
                     text = if (openTunnelAfterCountdown) "Переход на вкладку «Туннель» через $successCountdown с"
-                    else "Серверная часть: WDTT Plus $serverVersion",
+                    else "Серверная часть: PanksVPN $serverVersion",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -5321,7 +5321,7 @@ private fun WireGuardExitVpsDialog(
     OutboundDialogFrame("Выход через другой сервер", status, progressTitle, progress, onDismiss, feedback) {
         OutboundDialogStateBanner(indicator)
         Text(
-            "WDTT Plus подключит текущий сервер к другому VPS по WireGuard и будет выпускать пользователей WDTT в интернет через этот второй сервер. Это самый понятный вариант для отдельного выходного IP.",
+            "PanksVPN подключит текущий сервер к другому VPS по WireGuard и будет выпускать пользователей WDTT в интернет через этот второй сервер. Это самый понятный вариант для отдельного выходного IP.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -5422,7 +5422,7 @@ private fun WireGuardExitVpsDialog(
             shape = RoundedCornerShape(16.dp)
         )
         Text(
-            "Если настройка не получится, WDTT Plus восстановит прежние настройки на обоих VPS. DNS-параметры профиля здесь не применяются: DNS для клиентов задаётся в основных настройках WDTT. Приватный SSH-ключ дополнительного VPS хранится только на этом Android-устройстве; после переустановки приложения его потребуется добавить снова.",
+            "Если настройка не получится, PanksVPN восстановит прежние настройки на обоих VPS. DNS-параметры профиля здесь не применяются: DNS для клиентов задаётся в основных настройках WDTT. Приватный SSH-ключ дополнительного VPS хранится только на этом Android-устройстве; после переустановки приложения его потребуется добавить снова.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error
         )
@@ -5530,7 +5530,7 @@ private fun FreeWarpDialog(
     OutboundDialogFrame("Бесплатный WARP", status, progressTitle, progress, onDismiss, feedback) {
         OutboundDialogStateBanner(indicator)
         Text(
-            "WDTT Plus автоматически зарегистрирует бесплатный Cloudflare WARP и направит через него только трафик WDTT-пользователей. Второй сервер и готовый конфиг не нужны.",
+            "PanksVPN автоматически зарегистрирует бесплатный Cloudflare WARP и направит через него только трафик WDTT-пользователей. Второй сервер и готовый конфиг не нужны.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -5540,7 +5540,7 @@ private fun FreeWarpDialog(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            "Для регистрации используется неофициальный wgcf $WGCF_VERSION. WDTT Plus скачивает закреплённую Linux amd64-сборку и перед запуском проверяет её SHA-256. Ключи и профиль остаются на сервере с правами 600.",
+            "Для регистрации используется неофициальный wgcf $WGCF_VERSION. PanksVPN скачивает закреплённую Linux amd64-сборку и перед запуском проверяет её SHA-256. Ключи и профиль остаются на сервере с правами 600.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -5769,7 +5769,7 @@ private fun TunInterfaceDialog(
     OutboundDialogFrame("Существующий TUN-интерфейс", status, progressTitle, progress, onDismiss, feedback) {
         OutboundDialogStateBanner(indicator)
         Text(
-            "Использует уже подготовленный на сервере TUN. WDTT Plus добавляет только собственные маршруты клиентской подсети и не меняет конфигурацию Xray, sing-box или другой службы.",
+            "Использует уже подготовленный на сервере TUN. PanksVPN добавляет только собственные маршруты клиентской подсети и не меняет конфигурацию Xray, sing-box или другой службы.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -5920,10 +5920,10 @@ private fun TunInterfaceDialog(
             onDismiss = { showSetupHelp = false },
         ) {
             Text("1. Создайте и запустите TUN-интерфейс в Xray, sing-box или другом приложении на этом сервере.")
-            Text("2. Настройте правила маршрутизации внутри этого приложения. Для правил по доменам включите распознавание доменов там же. WDTT Plus не меняет эти настройки.")
+            Text("2. Настройте правила маршрутизации внутри этого приложения. Для правил по доменам включите распознавание доменов там же. PanksVPN не меняет эти настройки.")
             Text("3. Вернитесь сюда, обновите кандидатов и выберите имя поднятого интерфейса. Если его нет в списке, введите точное имя вручную. Системные интерфейсы сервера использовать нельзя.")
             Text("4. После включения проверьте выход. Если внешний TUN остановится, клиентский трафик WDTT будет заблокирован до его восстановления или возврата в прямой режим.")
-            Text("5. Пока открыт блок или окно TUN, WDTT Plus перечитывает состояние сервера каждые 10 секунд. Если внешний TUN пропадёт, приложение покажет предупреждение, а трафик WDTT останется заблокированным до восстановления TUN или возврата в прямой режим.")
+            Text("5. Пока открыт блок или окно TUN, PanksVPN перечитывает состояние сервера каждые 10 секунд. Если внешний TUN пропадёт, приложение покажет предупреждение, а трафик WDTT останется заблокированным до восстановления TUN или возврата в прямой режим.")
         }
     }
     if (confirmDelete) {
@@ -5931,7 +5931,7 @@ private fun TunInterfaceDialog(
             onDismissRequest = { if (!busy) confirmDelete = false },
             title = { Text("Удалить настройку TUN-выхода?") },
             text = {
-                Text("WDTT Plus удалит только собственную службу, маршруты и сохранённое имя интерфейса. Сам TUN-интерфейс и создавшее его приложение останутся без изменений.")
+                Text("PanksVPN удалит только собственную службу, маршруты и сохранённое имя интерфейса. Сам TUN-интерфейс и создавшее его приложение останутся без изменений.")
             },
             confirmButton = {
                 Button(
@@ -5982,7 +5982,7 @@ private fun ImportedWireGuardDialog(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            "WDTT Plus применит файл только к пользователям WDTT и не поменяет обычный интернет самого сервера. Перед включением приложение проверит, что на сервере нет конфликтующего выходного маршрута.",
+            "PanksVPN применит файл только к пользователям WDTT и не поменяет обычный интернет самого сервера. Перед включением приложение проверит, что на сервере нет конфликтующего выходного маршрута.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -6587,7 +6587,7 @@ internal fun serverDiagnosticsScript(
     else
       PID1="${'$'}(ps -p 1 -o comm= 2>/dev/null | head -n 1)"
       INIT_STATUS="systemctl не найден"
-      INIT_DETAILS="PID 1: ${'$'}{PID1:-не определён}. Деплой WDTT Plus управляет службами через systemd; на такой системе установка может быть ограничена."
+      INIT_DETAILS="PID 1: ${'$'}{PID1:-не определён}. Деплой PanksVPN управляет службами через systemd; на такой системе установка может быть ограничена."
       INIT_SEVERITY="WARNING"
     fi
     wdtt_diag_emit "${'$'}INIT_SEVERITY" "Init и службы" "${'$'}INIT_STATUS" "${'$'}INIT_DETAILS" "Для полной автоматической установки нужен systemd/systemctl."
@@ -6747,7 +6747,7 @@ internal fun serverDiagnosticsScript(
         grep -q -- '--to-ports 12345' && EXTERNAL_PROXY_REDIRECT_ACTIVE=1
       LOCAL_PROXY_FIREWALL_RULES="${'$'}(iptables -S INPUT 2>/dev/null | grep -c -- '--comment WDTT_LOCAL_PROXY' 2>/dev/null)"
     elif wdtt_diag_cmd nft; then
-      FIREWALL_DETAILS="iptables не найден, nft найден. Часть скриптов WDTT Plus ожидает iptables-совместимый интерфейс."
+      FIREWALL_DETAILS="iptables не найден, nft найден. Часть скриптов PanksVPN ожидает iptables-совместимый интерфейс."
       FIREWALL_SEVERITY="WARNING"
       FIREWALL_STATUS="только nft"
     else
@@ -7052,19 +7052,6 @@ internal fun serverDiagnosticsScript(
     VK_DETAILS="${'$'}VK_DETAILS legacy api.vk.ru HTTPS: ${'$'}VK_API_RU_HTTP."
     wdtt_diag_emit "INFO" "VK/OK с VPS (справочно)" "не влияет на основной VK-вход" "${'$'}VK_DETAILS Получение VK-токенов и решение капчи выполняются на телефоне, а не на VPS. Поэтому недоступность этих HTTPS-адресов именно с сервера не считается ошибкой туннеля; серверу важнее рабочая служба, UDP-порты, маршрутизация и выходной интернет." "Если туннель не стартует, запустите «Проверить устройство»: она проверяет api.vk.me, calls.okcdn.ru, DNS и резервную цепочку из реальной сети телефона."
 
-    TELEGRAM_CONFIGURED=0
-    if [ -r /etc/wdtt/passwords.json ] && grep -Eq '"bot_token"[[:space:]]*:[[:space:]]*"[^"]{10,}"' /etc/wdtt/passwords.json 2>/dev/null; then
-      TELEGRAM_CONFIGURED=1
-    fi
-    TG_HTTP="${'$'}(wdtt_diag_http_probe https://api.telegram.org/)"; TG_HTTP_CODE="${'$'}?"
-    if [ "${'$'}TG_HTTP_CODE" = "0" ]; then
-      wdtt_diag_emit "INFO" "Telegram API" "доступен" "api.telegram.org: ${'$'}TG_HTTP. Настроен ли бот на сервере: ${'$'}([ "${'$'}TELEGRAM_CONFIGURED" = "1" ] && echo да || echo нет)." ""
-    elif [ "${'$'}TELEGRAM_CONFIGURED" = "1" ]; then
-      wdtt_diag_emit "WARNING" "Telegram API" "недоступен" "На сервере найден признак настроенного Telegram-бота, но api.telegram.org не отвечает: ${'$'}TG_HTTP." "Если бот нужен, проверьте DNS/HTTPS-доступ к Telegram API с VPS или ограничения региона/провайдера."
-    else
-      wdtt_diag_emit "INFO" "Telegram API" "не проверен как обязательный" "api.telegram.org не отвечает: ${'$'}TG_HTTP. Бот на сервере не выглядит настроенным, поэтому это не мешает основному туннелю." ""
-    fi
-
     WARP_WARN=0
     WARP_DETAILS=""
     WARP_API_HTTP="${'$'}(wdtt_diag_http_probe https://api.cloudflareclient.com/)"; WARP_API_HTTP_CODE="${'$'}?"
@@ -7231,7 +7218,7 @@ private fun serverDiagnosticsPlainText(report: DeviceCompatibilityReport): Strin
         DeviceCheckSeverity.Error -> "ERROR"
     }
     return buildString {
-        appendLine("Диагностика сервера WDTT Plus")
+        appendLine("Диагностика сервера PanksVPN")
         appendLine("Проверено: ${formatter.format(Date(report.checkedAt))}")
         appendLine("Итог: ${report.overallStatus}")
         report.items.forEach { item ->
@@ -9139,7 +9126,7 @@ internal fun buildTunInterfaceExitScript(interfaceName: String): String {
 
         cat >/etc/systemd/system/wdtt-tun-exit.service <<'WDTT_TUN_SERVICE'
         [Unit]
-        Description=WDTT Plus policy-routed existing TUN exit
+        Description=PanksVPN policy-routed existing TUN exit
         After=network-online.target wdtt.service
         Wants=network-online.target
 
@@ -9460,7 +9447,7 @@ internal fun buildLocalProxyInstallScript(
         wdtt_progress 0.82 "Настраиваю службу wdtt-3proxy..."
         cat >/etc/systemd/system/wdtt-3proxy.service <<EOF
         [Unit]
-        Description=WDTT Plus authenticated proxy
+        Description=PanksVPN authenticated proxy
         After=network-online.target
         Wants=network-online.target
 
@@ -9783,7 +9770,7 @@ private suspend fun enableExternalProxy(
         wdtt_progress 0.76 "Настраиваю службу перенаправления WDTT..."
         cat >/etc/systemd/system/wdtt-redsocks.service <<EOF
         [Unit]
-        Description=WDTT Plus external proxy redirector
+        Description=PanksVPN external proxy redirector
         After=network-online.target wdtt.service
         Wants=network-online.target
 
@@ -10038,7 +10025,7 @@ internal fun wireGuardPolicyScript(mode: String, detail: String): String = shell
     chmod 700 /usr/local/lib/wdtt/wg-exit-up /usr/local/lib/wdtt/wg-exit-down
     cat >/etc/systemd/system/wdtt-wg-exit.service <<'WDTT_WG_SERVICE'
     [Unit]
-    Description=WDTT Plus policy-routed WireGuard exit
+    Description=PanksVPN policy-routed WireGuard exit
     After=network-online.target wdtt.service
     Wants=network-online.target
 
@@ -10249,7 +10236,7 @@ private fun freeWarpWatchdogInstallScript(): String = """
     chmod 700 /usr/local/lib/wdtt/warp-watchdog
     cat >/etc/systemd/system/wdtt-warp-watchdog.service <<'WDTT_WARP_WATCHDOG_SERVICE'
     [Unit]
-    Description=WDTT Plus free WARP health check
+    Description=PanksVPN free WARP health check
     After=network-online.target wdtt-wg-exit.service
 
     [Service]
@@ -10258,7 +10245,7 @@ private fun freeWarpWatchdogInstallScript(): String = """
     WDTT_WARP_WATCHDOG_SERVICE
     cat >/etc/systemd/system/wdtt-warp-watchdog.timer <<'WDTT_WARP_WATCHDOG_TIMER'
     [Unit]
-    Description=Check WDTT Plus free WARP every five minutes
+    Description=Check PanksVPN free WARP every five minutes
 
     [Timer]
     OnBootSec=2min
@@ -10546,7 +10533,7 @@ internal fun buildFreeWarpInstallScript(mtu: Int = 1280): String {
         fi
         if [ "${'$'}NEED_REGISTER" = 1 ]; then
           echo "WDTT_PROGRESS|0.46|Регистрирую бесплатный профиль Cloudflare WARP..."
-          if ! /usr/local/bin/wgcf --config "${'$'}ACCOUNT" register --accept-tos --name "WDTT Plus" --model "WDTT Plus Server" >/tmp/wdtt-wgcf-register.log 2>&1; then
+          if ! /usr/local/bin/wgcf --config "${'$'}ACCOUNT" register --accept-tos --name "PanksVPN" --model "PanksVPN Server" >/tmp/wdtt-wgcf-register.log 2>&1; then
             if [ ! -f "${'$'}ACCOUNT" ] || ! /usr/local/bin/wgcf --config "${'$'}ACCOUNT" status >/dev/null 2>&1; then
               REGISTER_ERROR="${'$'}(wdtt_wgcf_registration_error /tmp/wdtt-wgcf-register.log)"
               rm -f /tmp/wdtt-wgcf-register.log
@@ -11958,7 +11945,7 @@ internal fun friendlyDeployError(error: Throwable, operation: String): String {
         "iptables_required" in lower ->
             "на сервере не найдены правила межсетевого экрана iptables, без них этот режим не включить."
         "wdtt_iface_not_found" in lower ->
-            "на сервере не найден интерфейс WDTT. Сначала запустите сервер WDTT Plus и проверьте подключение."
+            "на сервере не найден интерфейс WDTT. Сначала запустите сервер PanksVPN и проверьте подключение."
         "wdtt_test_source_missing" in lower ->
             "интерфейс WDTT запущен без IPv4-адреса, поэтому безопасно проверить реальный путь клиентского трафика не получилось."
         "wireguard_tools_required" in lower ->
@@ -11984,9 +11971,9 @@ internal fun friendlyDeployError(error: Throwable, operation: String): String {
         "tun_exit_remove_failed" in lower ->
             "сервер не подтвердил полное удаление управляемой TUN-службы или её правил. Сам внешний TUN-интерфейс приложение не удаляло."
         "tun_exit_ownership_conflict" in lower ->
-            "таблица маршрутизации 110 или служебные пути TUN-выхода уже заняты конфигурацией, которой WDTT Plus не владеет. Приложение ничего не удалило; освободите конфликт вручную или выберите другой сервер."
+            "таблица маршрутизации 110 или служебные пути TUN-выхода уже заняты конфигурацией, которой PanksVPN не владеет. Приложение ничего не удалило; освободите конфликт вручную или выберите другой сервер."
         "tun_exit_not_owned" in lower ->
-            "служебные файлы TUN-выхода не имеют маркера WDTT Plus. Для безопасности приложение отказалось их удалять."
+            "служебные файлы TUN-выхода не имеют маркера PanksVPN. Для безопасности приложение отказалось их удалять."
         "external_interface_not_found" in lower ->
             "не удалось определить основной сетевой интерфейс сервера, поэтому безопасно отделить его от TUN-выхода нельзя."
         "iproute_required" in lower ->
@@ -12002,7 +11989,7 @@ internal fun friendlyDeployError(error: Throwable, operation: String): String {
         "wireguard_vps_previous_server_requires_removal" in lower ->
             "на текущем VPS сохранён другой дополнительный сервер. Сначала откройте прежний адрес и нажмите «Удалить», чтобы не оставить на нём работающую WireGuard-службу, затем настройте новый."
         "foreign_wireguard_not_owned" in lower ->
-            "на дополнительном VPS найден интерфейс wg-wdtt-exit, но приложение не подтвердило, что конфигурация была создана WDTT Plus. Файл не удалён, чтобы не повредить чужую настройку."
+            "на дополнительном VPS найден интерфейс wg-wdtt-exit, но приложение не подтвердило, что конфигурация была создана PanksVPN. Файл не удалён, чтобы не повредить чужую настройку."
         "foreign_wireguard_remove_failed" in lower ->
             "дополнительный VPS не подтвердил полное удаление созданной WDTT конфигурации WireGuard или её правил firewall."
         "imported_wireguard_remove_failed" in lower ->
@@ -12012,7 +11999,7 @@ internal fun friendlyDeployError(error: Throwable, operation: String): String {
         "warp_remove_failed" in lower ->
             "сервер не подтвердил полное удаление WARP: остался профиль, инструмент или служба автоматической проверки."
         "warp_unsupported_arch" in lower ->
-            "автоматический WARP поддерживает Linux amd64 — ту же архитектуру, для которой собирается сервер WDTT Plus. На этом сервере определена другая архитектура."
+            "автоматический WARP поддерживает Linux amd64 — ту же архитектуру, для которой собирается сервер PanksVPN. На этом сервере определена другая архитектура."
         "warp_download_tools_missing" in lower ->
             "на сервере нет curl, поэтому безопасно скачать wgcf не получилось. Проверьте пакетный менеджер и доступ сервера к интернету."
         "warp_checksum_tool_missing" in lower ->
@@ -12097,13 +12084,13 @@ internal fun friendlyDeployError(error: Throwable, operation: String): String {
             "SSH-сессия оборвалась во время операции. Повторите действие после проверки соединения."
         "no_passwords_json" in lower ||
             "passwords.json" in lower && ("не найден" in lower || "не отдал" in lower) ->
-            "на сервере не найдена база WDTT Plus. Сначала выполните деплой или проверьте путь /etc/wdtt/passwords.json."
+            "на сервере не найдена база PanksVPN. Сначала выполните деплой или проверьте путь /etc/wdtt/passwords.json."
         "главный пароль" in lower ||
             "main_password" in lower && "пуст" !in lower ->
             "главный пароль администратора не совпадает с сервером."
         "это не файл бэкапа" in lower ||
             "format" in lower && "wdtt-server-backup" in lower ->
-            "выбран файл не того формата. Нужен JSON-экспорт WDTT Plus."
+            "выбран файл не того формата. Нужен JSON-экспорт PanksVPN."
         "контрольн" in lower && ("не совпала" in lower || "нет" in lower) ->
             "файл импорта повреждён или изменён: проверка целостности не пройдена."
         "passwords должен быть объектом" in lower ||
@@ -12518,7 +12505,7 @@ internal fun backupToJson(backup: ServerBackup): String {
 internal fun parseBackupFile(raw: String): ServerBackup {
     require(raw.length <= MAX_SERVER_BACKUP_FILE_CHARS) { "файл бэкапа слишком большой" }
     val obj = JSONObject(raw)
-    require(obj.optString("format") == "wdtt-server-backup") { "это не файл бэкапа WDTT Plus" }
+    require(obj.optString("format") == "wdtt-server-backup") { "это не файл бэкапа PanksVPN" }
     val version = obj.optInt("version", 0)
     require(version in 1..SERVER_BACKUP_FORMAT_VERSION) { "неподдерживаемая версия бэкапа" }
     val passwordsB64 = obj.optString("passwords_json_b64")
@@ -13826,7 +13813,7 @@ private suspend fun performServerImportNow(
             .onFailure { DeployManager.writeError("Импорт проверен; очистка страховочной копии не завершена: ${it.message}") }
         onProgress(1.0f, "Импорт завершён")
         DeployManager.stopDeploy("success")
-        TunnelManager.addDeploySuccessLog("Импорт состояния WDTT Plus завершён.")
+        TunnelManager.addDeploySuccessLog("Импорт состояния PanksVPN завершён.")
         true
     } catch (e: Exception) {
         if (preparationStarted && !importVerified) {
@@ -14097,9 +14084,9 @@ private suspend fun resolveServerUpdateRollback(
         DeployManager.writeError("Server update rollback action result: $actionName=success")
         when (action) {
             ServerUpdateRollbackAction.RestorePrevious ->
-                "Прежнее состояние WDTT Plus восстановлено и проверено. Страховочная копия удалена."
+                "Прежнее состояние PanksVPN восстановлено и проверено. Страховочная копия удалена."
             ServerUpdateRollbackAction.KeepCurrentAndDeleteBackup ->
-                "Текущее состояние WDTT Plus проверено. Удалена только страховочная копия."
+                "Текущее состояние PanksVPN проверено. Удалена только страховочная копия."
             ServerUpdateRollbackAction.CancelPreparation ->
                 "Подготовка отменена. Состояние службы проверено; незавершённая копия сохранена отдельно. Можно повторить обновление."
             ServerUpdateRollbackAction.ArchiveLegacyPreparation ->
@@ -17072,7 +17059,7 @@ private fun ServerUpdateRollbackDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                     Text(
-                        "На сервере остались данные предыдущей попытки обновления WDTT Plus. Приложение проверит их перед продолжением.",
+                        "На сервере остались данные предыдущей попытки обновления PanksVPN. Приложение проверит их перед продолжением.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     when (state) {
@@ -17268,13 +17255,13 @@ private fun ExistingInstallDialog(
 					verticalArrangement = Arrangement.spacedBy(16.dp)
 				) {
                 DialogTitleWithClose(
-                    title = if (checkError == null) "WDTT Plus уже найден на сервере" else "Проверка сервера не завершилась",
+                    title = if (checkError == null) "PanksVPN уже найден на сервере" else "Проверка сервера не завершилась",
                     onDismiss = onDismiss,
                     color = MaterialTheme.colorScheme.primary
                 )
 				Text(
 					if (checkError == null) {
-						"На сервере есть следы установленного WDTT Plus. Выберите, как продолжить деплой."
+						"На сервере есть следы установленного PanksVPN. Выберите, как продолжить деплой."
 					} else {
 						"Не удалось надёжно проверить установку и её владельца. Все изменяющие действия заблокированы; проверьте SSH-доступ и повторите проверку."
 					},
@@ -17408,11 +17395,11 @@ private fun ExistingInstallDialog(
 					} else if (ownership == DeploymentOwnership.LegacyAndroidDeploy) {
 						"С сохранением данных: обновится бинарник, серверные настройки будут взяты из приложения, а клиентские пароли, привязки устройств, история и ключи сохранятся. Перед изменением создаётся страховочная копия.\n\nЭто одноразовый путь миграции старого Android-деплоя. Сброс, удаление и импорт будут доступны только после успешного обновления и появления метки."
 					} else if (ownership == DeploymentOwnership.AndroidDeploy) {
-						"С сохранением данных: обновится бинарник, серверные настройки будут взяты из приложения, а клиентские пароли, привязки устройств, история и ключи сохранятся. Перед изменением создаётся страховочная копия.\n\nС нуля: данные WDTT Plus на сервере будут удалены, все выданные ссылки и привязки пропадут; затем сервер получит текущие поля приложения."
+						"С сохранением данных: обновится бинарник, серверные настройки будут взяты из приложения, а клиентские пароли, привязки устройств, история и ключи сохранятся. Перед изменением создаётся страховочная копия.\n\nС нуля: данные PanksVPN на сервере будут удалены, все выданные ссылки и привязки пропадут; затем сервер получит текущие поля приложения."
 					} else if (ownership == DeploymentOwnership.IncompleteAndroidDeploy) {
 						"Незавершённая установка не содержит полного рабочего комплекта. «Начать с нуля» включит найденные остатки в транзакционный откат, а затем заново установит сервер. Любые другие неизвестные следы по-прежнему блокируются."
 					} else if (ownership == DeploymentOwnership.PreservedAndroidData) {
-						"С сохранением данных: сервер будет установлен заново, а сохранённые клиенты, привязки, история, настройки и WireGuard-ключи останутся на месте.\n\nС нуля: все сохранённые данные WDTT Plus будут удалены перед новой установкой."
+						"С сохранением данных: сервер будет установлен заново, а сохранённые клиенты, привязки, история, настройки и WireGuard-ключи останутся на месте.\n\nС нуля: все сохранённые данные PanksVPN будут удалены перед новой установкой."
 					} else {
 						"Владелец установки не подтверждён. Обновление, импорт, сброс и удаление заблокированы до успешной безопасной проверки."
 					},
@@ -17501,10 +17488,10 @@ private fun ServerResetConfirmDialog(
 			Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 				Text(
 					if (incompleteInstall) {
-						"Найденные остатки незавершённой установки WDTT Plus будут удалены. " +
+						"Найденные остатки незавершённой установки PanksVPN будут удалены. " +
 							"Затем сервер будет заново установлен из текущих полей приложения."
 					} else {
-						"Текущая база WDTT Plus, все выданные ссылки и привязки устройств на сервере будут удалены. " +
+						"Текущая база PanksVPN, все выданные ссылки и привязки устройств на сервере будут удалены. " +
 							"Затем сервер будет заново установлен из текущих полей приложения."
 					}
 				)
@@ -17586,7 +17573,7 @@ private fun UninstallConfirmDialog(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                 DialogTitleWithClose(
-                    title = "Удаление WDTT Plus с сервера",
+                    title = "Удаление PanksVPN с сервера",
                     onDismiss = onDismiss
                 )
                 Text(
@@ -17618,7 +17605,7 @@ private fun UninstallConfirmDialog(
                         color = MaterialTheme.colorScheme.error
                     )
                     Text(
-                        "Будут безвозвратно удалены сервер WDTT Plus, база клиентов, все выданные ссылки, привязки устройств, ключи и настройки. После этого установка начнётся как на чистом сервере.",
+                        "Будут безвозвратно удалены сервер PanksVPN, база клиентов, все выданные ссылки, привязки устройств, ключи и настройки. После этого установка начнётся как на чистом сервере.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

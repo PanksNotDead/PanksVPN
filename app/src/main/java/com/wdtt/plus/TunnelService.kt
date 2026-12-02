@@ -467,7 +467,7 @@ class TunnelService : Service() {
     private var lastNotificationSmallIcon: Int? = null
     private var sleepWakeResultText: String? = null
     private var sleepWakeResultVisibleUntilMs = 0L
-    private var notificationProfileTitle: String = "WDTT Plus"
+    private var notificationProfileTitle: String = "PanksVPN"
     private var connectionProfileIndex: Int? = null
     private var profileStateJob: Job? = null
     private var requestedStopReason: TunnelStopReason? = null
@@ -597,7 +597,7 @@ class TunnelService : Service() {
                     releaseBackgroundConnectionLocks()
                     Log.w(
                         "TunnelService",
-                        "Android остановил интерфейс WDTT Plus; уступаем VPN-слот без автоматического восстановления."
+                        "Android остановил интерфейс PanksVPN; уступаем VPN-слот без автоматического восстановления."
                     )
                     stopTunnel(TunnelStopReason.VpnStoppedExternally)
                 }
@@ -619,7 +619,7 @@ class TunnelService : Service() {
                 }
                 Log.w(
                     "TunnelService",
-                    "Android передал VPN-слот другому приложению; немедленно завершаем WDTT Plus."
+                    "Android передал VPN-слот другому приложению; немедленно завершаем PanksVPN."
                 )
                 stopTunnel(TunnelStopReason.VpnSlotTransferred)
                 return START_NOT_STICKY
@@ -1199,7 +1199,7 @@ class TunnelService : Service() {
                 ?: settingsStore.activeProfile.first().coerceIn(0, 2)
             settingsStore.profileNames.collect { profileNames ->
                 val profileLabel = vpnProfileDisplayName(profile, profileNames)
-                notificationProfileTitle = "WDTT Plus · $profileLabel"
+                notificationProfileTitle = "PanksVPN · $profileLabel"
                 if (trustedWifiWaiting) {
                     updateTrustedWifiNotification()
                 } else if (TunnelManager.running.value && !isTunnelPaused) {
@@ -2072,7 +2072,7 @@ class TunnelService : Service() {
                 delay(300L)
                 TunnelManager.reportConnectionIssue(
                     "Доверенная сеть не применена",
-                    "Для WDTT Plus включён системный режим «Всегда включённый VPN». Отключите его в настройках Android, если хотите использовать сети без VPN.",
+                    "Для PanksVPN включён системный режим «Всегда включённый VPN». Отключите его в настройках Android, если хотите использовать сети без VPN.",
                     isError = false
                 )
             }
@@ -2349,7 +2349,7 @@ class TunnelService : Service() {
             }
             val params = lastStartParams ?: buildTunnelParamsFromSettings(applicationContext)
             if (params == null) {
-                val status = "Не удалось прочитать профиль VPN. Откройте WDTT Plus."
+                val status = "Не удалось прочитать профиль VPN. Откройте PanksVPN."
                 releaseTrustedWifiTransitionWakeLock()
                 TunnelManager.noteTrustedWifiEvent(
                     "resume_profile",
@@ -2378,7 +2378,7 @@ class TunnelService : Service() {
                 params.profileIndex,
             )
             if (refreshedParams == null) {
-                val status = "Не удалось прочитать обновлённый профиль VPN. Откройте WDTT Plus."
+                val status = "Не удалось прочитать обновлённый профиль VPN. Откройте PanksVPN."
                 releaseTrustedWifiTransitionWakeLock()
                 TunnelManager.noteTrustedWifiEvent(
                     "resume_profile_refresh",
@@ -3229,7 +3229,7 @@ class TunnelService : Service() {
                 ) {
                     Log.w(
                         "TunnelService",
-                        "Внешняя остановка VPN подтверждена; WDTT Plus не будет повторно занимать VPN-слот."
+                        "Внешняя остановка VPN подтверждена; PanksVPN не будет повторно занимать VPN-слот."
                     )
                     stopTunnel(TunnelStopReason.VpnStoppedExternally)
                     break
@@ -3362,7 +3362,7 @@ class TunnelService : Service() {
                                 TunnelManager.markStoppedAfterFailedRecovery()
                                 val issue = TunnelManager.connectionIssue.value
                                 showTunnelAlertNotification(
-                                    issue?.title ?: "WDTT Plus остановил соединение",
+                                    issue?.title ?: "PanksVPN остановил соединение",
                                     issue?.action
                                         ?: "Связь не восстановилась автоматически. Проверьте сеть и включите соединение снова."
                                 )
@@ -3434,8 +3434,8 @@ class TunnelService : Service() {
         proxyVpnCaptureObservations = 0
         TunnelManager.noteProxyCapturedByVpn()
         showTunnelAlertNotification(
-            "Прокси WDTT Plus остановлен",
-            "Исключите WDTT Plus из маршрутизации внешнего VPN, чтобы убрать цикл и вернуть интернет.",
+            "Прокси PanksVPN остановлен",
+            "Исключите PanksVPN из маршрутизации внешнего VPN, чтобы убрать цикл и вернуть интернет.",
         )
         stopTunnel(TunnelStopReason.ProxyCapturedByVpn)
     }
@@ -3510,7 +3510,7 @@ class TunnelService : Service() {
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             TUNNEL_NOTIFICATION_CHANNEL_ID,
-            "WDTT Plus Туннель",
+            "PanksVPN Туннель",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Уведомление о работе туннеля"
@@ -3523,7 +3523,7 @@ class TunnelService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val alertChannel = NotificationChannel(
             TUNNEL_ALERT_CHANNEL_ID,
-            "WDTT Plus проблемы туннеля",
+            "PanksVPN проблемы туннеля",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "Уведомления, когда VPN не смог восстановить соединение"

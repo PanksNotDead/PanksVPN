@@ -24,8 +24,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -82,7 +80,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -94,7 +91,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -104,9 +100,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import com.wdtt.plus.vk.VkServerAuthProtocol
-import com.wdtt.plus.vk.VkServerAuthStore
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -153,16 +146,7 @@ private enum class ClientWizardStep {
 
 private enum class ClientDetailsStep { Overview, Device, History, Edit }
 
-private enum class ServerToolsStep { Overview, Owner, Network, VkAuth, Maintenance }
-
-private class VkAuthForm(
-    val enabled: Boolean,
-    val appId: Long,
-    val legacyFlow: Boolean,
-    val redirectUri: String,
-    val serviceToken: String,
-    val ownerIds: String,
-)
+private enum class ServerToolsStep { Overview, Owner, Network, Maintenance }
 
 private enum class ClientActionCategory { Connection, Client, Access }
 
@@ -814,17 +798,10 @@ fun ServerClientsSection(
                     val publicHost = current.publicHost.ifBlank { current.effectivePublicHost }
                     val selectedClient = filteredClients[selectedClientIndex.coerceIn(0, filteredClients.lastIndex)]
                     ClientPanel(contentPadding = PaddingValues(vertical = 12.dp)) {
-                        ClientsPager(
+                        ClientsList(
                             clients = filteredClients,
                             selectedIndex = selectedClientIndex,
                             onSelectedIndexChange = { selectedClientIndex = it },
-                            fallbackHost = host,
-                            publicHost = publicHost
-                        )
-                        SwipeHint(
-                            selectedIndex = selectedClientIndex,
-                            count = filteredClients.size,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
                         )
                     }
                     ClientPanel {
@@ -848,13 +825,13 @@ fun ServerClientsSection(
                                                 TransferFiles.writeTransferText(
                                                     context,
                                                     WdttDocument.fileName(
-                                                        "WDTT-Plus-${selectedClient.safeFileName()}"
+                                                        "PanksVPN-${selectedClient.safeFileName()}"
                                                     ),
                                                     link
                                                 )
                                             }
                                         }.onSuccess {
-                                            shareUri(context, it, WdttDocument.MIME_TYPE, "Передать подключение WDTT Plus")
+                                            shareUri(context, it, WdttDocument.MIME_TYPE, "Передать подключение PanksVPN")
                                         }.onFailure {
                                             Toast.makeText(context, it.message ?: "Не удалось создать файл.", Toast.LENGTH_LONG).show()
                                         }
@@ -1077,8 +1054,8 @@ fun ServerClientsSection(
             ClientTransferExportDialog(
                 client = client,
                 onDismiss = { exportClient = null },
-                onCopy = { copyText(context, "Перенос клиента WDTT Plus", transfer) },
-                onShare = { shareText(context, transfer, "Передать клиента WDTT Plus") },
+                onCopy = { copyText(context, "Перенос клиента PanksVPN", transfer) },
+                onShare = { shareText(context, transfer, "Передать клиента PanksVPN") },
                 onQr = {
                     scope.launch {
                         runCatching { withContext(Dispatchers.Default) { TransferFiles.createQrBitmap(context, transfer) } }
@@ -1103,7 +1080,7 @@ fun ServerClientsSection(
                                 context,
                                 it,
                                 WdttDocument.LEGACY_CLIENT_MIME_TYPE,
-                                "Передать клиента WDTT Plus"
+                                "Передать клиента PanksVPN"
                             )
                         }.onFailure { status = "Ошибка: ${it.message ?: "файл клиента не создан"}" }
                     }
@@ -1201,7 +1178,7 @@ fun ServerClientsSection(
                                     value
                                 )
                             }
-                        }.onSuccess { shareUri(context, it, WdttDocument.MIME_TYPE, "Передать подключение WDTT Plus") }
+                        }.onSuccess { shareUri(context, it, WdttDocument.MIME_TYPE, "Передать подключение PanksVPN") }
                             .onFailure { Toast.makeText(context, it.message ?: "Не удалось создать файл.", Toast.LENGTH_LONG).show() }
                     }
                 }
@@ -1248,7 +1225,7 @@ fun ServerClientsSection(
                                     value
                                 )
                             }
-                        }.onSuccess { shareUri(context, it, WdttDocument.MIME_TYPE, "Передать подключение WDTT Plus") }
+                        }.onSuccess { shareUri(context, it, WdttDocument.MIME_TYPE, "Передать подключение PanksVPN") }
                             .onFailure { status = "Ошибка: ${it.message ?: "файл не создан"}" }
                     }
                 }
@@ -1294,7 +1271,7 @@ fun ServerClientsSection(
                                     value
                                 )
                             }
-                        }.onSuccess { shareUri(context, it, WdttDocument.MIME_TYPE, "Передать новое подключение WDTT Plus") }
+                        }.onSuccess { shareUri(context, it, WdttDocument.MIME_TYPE, "Передать новое подключение PanksVPN") }
                             .onFailure { status = "Ошибка: ${it.message ?: "файл не создан"}" }
                     }
                 }
@@ -1331,20 +1308,6 @@ fun ServerClientsSection(
                     showServerTools = false
                     runDirect("Обновляю настройки сервера...") {
                         ServerAdminClient.updateSettings(target, dns, limit, ports, publicHost)
-                    }
-                },
-                onSaveVkAuth = { form ->
-                    showServerTools = false
-                    runDirect("Сохраняю VK-авторизацию сервера...") {
-                        ServerAdminClient.setVkAuth(
-                            target,
-                            enabled = form.enabled,
-                            appId = form.appId,
-                            legacyFlow = form.legacyFlow,
-                            redirectUri = form.redirectUri,
-                            serviceToken = form.serviceToken,
-                            ownerIds = form.ownerIds,
-                        )
                     }
                 },
                 onRefreshIp = {
@@ -1394,7 +1357,7 @@ fun ServerClientsSection(
                     val fileName = "WDTT-Plus-QR-${qr.title.safeQrFileName()}-$stamp.png"
                     runCatching {
                         withContext(Dispatchers.IO) { TransferFiles.writeQrPng(context, fileName, qr.bitmap) }
-                    }.onSuccess { shareUri(context, it, "image/png", "Передать QR-код WDTT Plus") }
+                    }.onSuccess { shareUri(context, it, "image/png", "Передать QR-код PanksVPN") }
                         .onFailure { Toast.makeText(context, it.message ?: "Не удалось поделиться QR.", Toast.LENGTH_LONG).show() }
                 }
             },
@@ -1417,86 +1380,61 @@ fun ServerClientsSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+// PanksVPN: список клиентов вместо свайпа. Нажатие выбирает клиента для блока «Действия».
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClientsPager(
+private fun ClientsList(
     clients: List<ServerClientInfo>,
     selectedIndex: Int,
     onSelectedIndexChange: (Int) -> Unit,
-    fallbackHost: String,
-    publicHost: String
 ) {
-    val pagerState = rememberPagerState(
-        initialPage = selectedIndex.coerceIn(0, clients.lastIndex),
-        pageCount = { clients.size }
-    )
-    LaunchedEffect(selectedIndex, clients.size) {
-        val target = selectedIndex.coerceIn(0, clients.lastIndex)
-        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
-    }
-    LaunchedEffect(pagerState, clients.size) {
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            if (page in clients.indices) onSelectedIndexChange(page)
-        }
-    }
-    HorizontalPager(
-        state = pagerState,
-        key = { index -> clients[index].password },
-        beyondViewportPageCount = 1,
-        contentPadding = PaddingValues(horizontal = 18.dp),
-        pageSpacing = 12.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) { page ->
-        ServerClientCard(
-            client = clients[page],
-            fallbackHost = fallbackHost,
-            publicHost = publicHost,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun ServerClientCard(
-    client: ServerClientInfo,
-    fallbackHost: String,
-    publicHost: String,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
-        shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(client.displayName(), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        client.maskedPassword(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        Text(
+            "Клиенты: ${clients.size} · нажмите, чтобы выбрать",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        clients.forEachIndexed { index, client ->
+            val selected = index == selectedIndex
+            Card(
+                onClick = { onSelectedIndexChange(index) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                ),
+                border = BorderStroke(
+                    if (selected) 2.dp else 1.dp,
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
+                ),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(client.displayName(), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            buildString {
+                                append(formatExpiry(client.expiresAt))
+                                append(" · ")
+                                append(formatBytes(client.downBytes + client.upBytes))
+                                if (client.deviceId.isBlank()) append(" · не привязан")
+                                if (client.vkHash.isBlank()) append(" · хеш у клиента")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    StatusChip(client.status)
                 }
-                StatusChip(client.status)
-            }
-            Text(
-                buildString {
-                    append("Срок: ${formatExpiry(client.expiresAt)}")
-                    append(" · Трафик: ${formatBytes(client.downBytes + client.upBytes)}")
-                    if (client.deviceId.isNotBlank()) append(" · Устройство: ${client.deviceName.ifBlank { client.deviceId.take(8) }}")
-                    else append(" · Не привязан")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (client.vkHash.isBlank()) {
-                Text(
-                    "ВК-хеш не задан: доступ можно передать, но клиенту нужно добавить свой перед запуском.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
             }
         }
     }
@@ -1821,7 +1759,7 @@ private fun AccessResultDialog(
                 } else {
                     Text(
                         if (missingVkHashes) {
-                            "ВК-хеш не задан. Передать можно, но клиенту нужно добавить свой перед запуском."
+                            "ВК-хеш не задан — это нормально: клиент войдёт в VK, и приложение само создаст ему хеш."
                         } else {
                             "Ссылка содержит пароль и ВК-хеш. Не публикуйте её."
                         },
@@ -2033,7 +1971,6 @@ private fun ServerToolsDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
     onSaveNetwork: (String, Int, String, String) -> Unit,
-    onSaveVkAuth: (VkAuthForm) -> Unit,
     onRefreshIp: () -> Unit,
     onCleanupExpired: () -> Unit,
     onCleanupOrphans: () -> Unit,
@@ -2047,27 +1984,6 @@ private fun ServerToolsDialog(
     var publicHost by rememberSaveable(state.publicHost) { mutableStateOf(state.publicHost) }
     val limit = limitText.toIntOrNull()
     val networkValid = dns.isNotBlank() && limit != null && limit in 1..500 && ports.isPortsSpec()
-    val context = LocalContext.current
-    var vkEnabled by rememberSaveable(state.vkAuth.enabled) { mutableStateOf(state.vkAuth.enabled) }
-    var vkAppIdText by rememberSaveable(state.vkAuth.appId) {
-        mutableStateOf(state.vkAuth.appId.takeIf { it > 0 }?.toString().orEmpty())
-    }
-    var vkServiceToken by rememberSaveable { mutableStateOf("") }
-    var vkLegacy by rememberSaveable(state.vkAuth.flow) { mutableStateOf(state.vkAuth.flow == "legacy") }
-    var vkRedirect by rememberSaveable(state.vkAuth.redirectUri) { mutableStateOf(state.vkAuth.redirectUri) }
-    val vkRedirectValid = vkRedirect.isBlank() || VkServerAuthProtocol.validRedirectUri(vkRedirect.trim())
-    var vkOwnerIds by rememberSaveable(state.vkAuth.ownerVkIds) {
-        mutableStateOf(state.vkAuth.ownerVkIds.joinToString(", "))
-    }
-    val vkAppId = VkServerAuthProtocol.parseAppId(vkAppIdText)
-    val vkOwnerList = vkOwnerIds.split(',', ';', ' ', '\n').map { it.trim().removePrefix("id") }
-        .filter { it.isNotEmpty() }
-    val vkOwnersValid = vkOwnerList.all { id -> id.toLongOrNull()?.let { it > 0 } == true } &&
-        (!vkEnabled || vkOwnerList.isNotEmpty())
-    val vkValid = vkRedirectValid && vkOwnersValid && (!vkEnabled || (
-        vkAppId != null &&
-            (!vkLegacy || vkServiceToken.isNotBlank() || state.vkAuth.hasServiceToken)
-        ))
 
     BoundedAlertDialog(
         scrollableText = false,
@@ -2198,102 +2114,6 @@ private fun ServerToolsDialog(
                                         )
                                     }
                                 }
-                                ServerToolsStep.VkAuth -> {
-                                    Text("Вход через VK", fontWeight = FontWeight.Bold)
-                                    if (!state.vkAuth.supported) {
-                                        Text(
-                                            "Установленная версия сервера не поддерживает VK-авторизацию. Обновите сервер во вкладке «Деплой».",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                    Text(
-                                        "Режим «пароль + VK»: кроме пароля доступа сервер проверяет, что VK-вход выполнен через ваше VK-приложение. Главный пароль работает только с VK ID владельца. Сессия туннеля привязывается к VK ID подписанным билетом.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Требовать вход через VK", modifier = Modifier.weight(1f))
-                                        Switch(checked = vkEnabled, onCheckedChange = { vkEnabled = it }, enabled = !busy)
-                                    }
-                                    OutlinedTextField(
-                                        value = vkAppIdText,
-                                        onValueChange = { vkAppIdText = it.filter(Char::isDigit).take(12) },
-                                        label = { Text("ID VK-приложения") },
-                                        supportingText = { Text("id.vk.com → ваше приложение → ID приложения") },
-                                        singleLine = true,
-                                        isError = vkEnabled && vkAppId == null,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Старый способ входа")
-                                            Text(
-                                                if (vkLegacy) "Implicit OAuth + сервисный ключ (secure.checkToken)"
-                                                else "VK ID OAuth 2.1 + PKCE, ключ не нужен",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(checked = vkLegacy, onCheckedChange = { vkLegacy = it }, enabled = !busy)
-                                    }
-                                    if (!vkLegacy) OutlinedTextField(
-                                        value = vkRedirect,
-                                        onValueChange = { vkRedirect = it.trim().take(256) },
-                                        label = { Text("Адрес возврата (необязательно)") },
-                                        supportingText = {
-                                            Text("Пусто — vk${vkAppId ?: "<ID>"}://vk.ru/blank.html. Должен совпадать с доверенным адресом в настройках VK ID")
-                                        },
-                                        singleLine = true,
-                                        isError = !vkRedirectValid,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (vkLegacy) OutlinedTextField(
-                                        value = vkServiceToken,
-                                        onValueChange = { vkServiceToken = it.trim().take(512) },
-                                        label = { Text("Сервисный ключ доступа") },
-                                        supportingText = {
-                                            Text(
-                                                if (state.vkAuth.hasServiceToken) "Ключ сохранён на сервере. Оставьте поле пустым, чтобы не менять его"
-                                                else "Ключ хранится только на сервере и не возвращается в приложение"
-                                            )
-                                        },
-                                        singleLine = true,
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        isError = vkEnabled && vkLegacy && vkServiceToken.isBlank() && !state.vkAuth.hasServiceToken,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    OutlinedTextField(
-                                        value = vkOwnerIds,
-                                        onValueChange = { vkOwnerIds = it.take(200) },
-                                        label = { Text("VK ID владельца") },
-                                        supportingText = { Text("Числовой ID, несколько — через запятую") },
-                                        isError = !vkOwnersValid,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    val ownSession = remember(state.vkAuth.appId) {
-                                        VkServerAuthStore(context).let { store ->
-                                            store.session(state.vkAuth.appId.takeIf { it > 0 } ?: store.appId())
-                                        }
-                                    }
-                                    if (ownSession != null && ownSession.userId.toString() !in vkOwnerList) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                vkOwnerIds = (vkOwnerList + ownSession.userId.toString()).joinToString(", ")
-                                            },
-                                            enabled = !busy,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) { Text("Добавить мой VK ID (id${ownSession.userId})") }
-                                    }
-                                    if (state.vkAuth.denials > 0) {
-                                        InfoLine("Отказов VK-проверки с запуска", state.vkAuth.denials.toString())
-                                    }
-                                    Text(
-                                        "Перед включением войдите через VK с этого устройства (после первого отказа сервера на вкладке «Туннель» появится кнопка) и добавьте свой VK ID, иначе главный пароль перестанет пускать и вас.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                                 ServerToolsStep.Maintenance -> {
                                     Text("Обслуживание", fontWeight = FontWeight.Bold)
                                     if (state.expiredCount > 0) {
@@ -2335,7 +2155,6 @@ private fun ServerToolsDialog(
 	                                ServerToolsStep.Overview -> "Обзор"
 	                                ServerToolsStep.Owner -> "Владелец"
 	                                ServerToolsStep.Network -> "Настройки"
-	                                ServerToolsStep.VkAuth -> "VK-вход"
 	                                ServerToolsStep.Maintenance -> "Сервис"
 	                            },
 	                            selected = step == page,
@@ -2349,23 +2168,6 @@ private fun ServerToolsDialog(
 	            when (step) {
 	                ServerToolsStep.Network -> {
 	                    Button(onClick = { onSaveNetwork(dns, limit ?: 0, ports, publicHost) }, enabled = !busy && networkValid) { Text("Сохранить") }
-	                }
-	                ServerToolsStep.VkAuth -> {
-	                    Button(
-	                        onClick = {
-	                            onSaveVkAuth(
-	                                VkAuthForm(
-	                                    enabled = vkEnabled,
-	                                    appId = vkAppId ?: 0L,
-	                                    legacyFlow = vkLegacy,
-	                                    redirectUri = if (vkLegacy) "" else vkRedirect.trim(),
-	                                    serviceToken = if (vkLegacy) vkServiceToken else "",
-	                                    ownerIds = vkOwnerList.joinToString(","),
-	                                )
-	                            )
-	                        },
-	                        enabled = !busy && state.vkAuth.supported && vkValid
-	                    ) { Text("Сохранить") }
 	                }
 	                else -> Unit
 	            }
@@ -2494,55 +2296,6 @@ private fun ClientPanel(
             modifier = Modifier.fillMaxWidth().padding(contentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content
-        )
-    }
-}
-
-@Composable
-private fun SwipeHint(
-    selectedIndex: Int,
-    count: Int,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            Icons.Default.ChevronLeft,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (selectedIndex > 0) 0.9f else 0.28f)
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            repeat(count.coerceAtMost(7)) { dot ->
-                val active = when {
-                    count <= 7 -> dot == selectedIndex
-                    selectedIndex <= 3 -> dot == selectedIndex
-                    selectedIndex >= count - 4 -> dot == 7 - (count - selectedIndex)
-                    else -> dot == 3
-                }
-                Box(
-                    modifier = Modifier
-                        .size(if (active) 8.dp else 6.dp)
-                        .background(
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),
-                            shape = CircleShape
-                        )
-                )
-            }
-        }
-        Text(
-            "${selectedIndex + 1}/$count",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Icon(
-            Icons.Default.ChevronRight,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (selectedIndex < count - 1) 0.9f else 0.28f)
         )
     }
 }
@@ -3114,11 +2867,11 @@ private fun ClientQrDialog(
                     }
                 }
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Image(bitmap = bitmap.asImageBitmap(), contentDescription = "QR-код WDTT Plus", modifier = Modifier.fillMaxWidth())
+                    Image(bitmap = bitmap.asImageBitmap(), contentDescription = "QR-код PanksVPN", modifier = Modifier.fillMaxWidth())
                 }
                 Text(
                     if (missingVkHashes) {
-                        "ВК-хеш не задан. Клиенту нужно добавить свой перед запуском."
+                        "ВК-хеш не задан — клиент получит его сам после входа в VK."
                     } else {
                         "QR содержит пароль и ВК-хеш. Не публикуйте изображение."
                     },
@@ -3382,7 +3135,7 @@ private fun String.isPortsSpec(): Boolean {
     return parts.size == 3 && parts.all { it != null && it in 1..65535 }
 }
 
-private fun shareText(context: Context, text: String, title: String = "Передать подключение WDTT Plus") {
+private fun shareText(context: Context, text: String, title: String = "Передать подключение PanksVPN") {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)

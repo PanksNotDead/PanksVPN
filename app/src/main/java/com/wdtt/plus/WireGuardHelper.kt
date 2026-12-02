@@ -41,7 +41,7 @@ class WireGuardHelper(context: Context) {
         @Volatile
         var suppressDownCallback: Boolean = false
 
-        override fun getName() = "WDTT Plus"
+        override fun getName() = "PanksVPN"
         override fun onStateChange(newState: Tunnel.State) {
             if (newState != Tunnel.State.DOWN) return
             val isCurrentTunnel = sharedTunnel === this

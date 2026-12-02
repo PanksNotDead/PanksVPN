@@ -92,7 +92,7 @@ class QuickToggleTileService : TileService() {
                 TunnelToggleAction.REQUEST_VPN_PERMISSION -> {
                     Toast.makeText(
                         this@QuickToggleTileService,
-                        "Откройте WDTT Plus и выдайте VPN-разрешение",
+                        "Откройте PanksVPN и выдайте VPN-разрешение",
                         Toast.LENGTH_LONG
                     ).show()
                     openMainActivity()
@@ -103,7 +103,7 @@ class QuickToggleTileService : TileService() {
                         if (intent == null) {
                             Toast.makeText(
                                 this@QuickToggleTileService,
-                                "Заполните настройки подключения в WDTT Plus",
+                                "Заполните настройки подключения в PanksVPN",
                                 Toast.LENGTH_LONG
                             ).show()
                             openMainActivity()
@@ -158,8 +158,8 @@ class QuickToggleTileService : TileService() {
             qsTile?.apply {
                 label = when {
                     waiting -> "Ожидание"
-                    !running -> "WDTT Plus"
-                    profileIsDefault -> "WDTT Plus $profileLabel"
+                    !running -> "PanksVPN"
+                    profileIsDefault -> "PanksVPN $profileLabel"
                     else -> profileLabel
                 }
                 icon = Icon.createWithResource(this@QuickToggleTileService, R.drawable.ic_tile_logo)

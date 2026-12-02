@@ -25,12 +25,12 @@ const val UPDATE_DIALOG_ACTION_POSTPONED = "postponed"
 const val UPDATE_DIALOG_ACTION_UPDATE = "update"
 
 private const val UPDATE_LOG_TAG = "WDTT"
-private const val GITHUB_RELEASES_URL = "https://api.github.com/repos/PanksNotDead/WDTT-Plus/releases?per_page=30"
-private const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/PanksNotDead/WDTT-Plus/releases/latest"
-private const val GITHUB_LATEST_RELEASE_WEB_URL = "https://github.com/PanksNotDead/WDTT-Plus/releases/latest"
-private const val GITHUB_RELEASE_TAG_URL_PREFIX = "https://github.com/PanksNotDead/WDTT-Plus/releases/tag/"
-private const val GITHUB_TAGS_URL = "https://api.github.com/repos/PanksNotDead/WDTT-Plus/tags?per_page=100"
-private const val GITHUB_TAG_TREE_URL_PREFIX = "https://github.com/PanksNotDead/WDTT-Plus/tree/"
+private const val GITHUB_RELEASES_URL = "https://api.github.com/repos/PanksNotDead/PanksVPN/releases?per_page=30"
+private const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/PanksNotDead/PanksVPN/releases/latest"
+private const val GITHUB_LATEST_RELEASE_WEB_URL = "https://github.com/PanksNotDead/PanksVPN/releases/latest"
+private const val GITHUB_RELEASE_TAG_URL_PREFIX = "https://github.com/PanksNotDead/PanksVPN/releases/tag/"
+private const val GITHUB_TAGS_URL = "https://api.github.com/repos/PanksNotDead/PanksVPN/tags?per_page=100"
+private const val GITHUB_TAG_TREE_URL_PREFIX = "https://github.com/PanksNotDead/PanksVPN/tree/"
 private const val UPDATE_CHECK_TOTAL_TIMEOUT_MS = 25_000L
 private const val UPDATE_CHECK_REQUEST_TIMEOUT_MS = 6_000L
 private const val UPDATE_CHECK_MIN_REQUEST_TIMEOUT_MS = 1_000L
@@ -271,8 +271,8 @@ private fun isTrustedRelayedReleaseUrl(
         return false
     }
     val expectedPath = when (source) {
-        RemoteVersionSource.Release -> "/PanksNotDead/WDTT-Plus/releases/tag/$versionTag"
-        RemoteVersionSource.Tag -> "/PanksNotDead/WDTT-Plus/tree/$versionTag"
+        RemoteVersionSource.Release -> "/PanksNotDead/PanksVPN/releases/tag/$versionTag"
+        RemoteVersionSource.Tag -> "/PanksNotDead/PanksVPN/tree/$versionTag"
     }
     return uri.path == expectedPath
 }
@@ -333,7 +333,7 @@ suspend fun downloadUpdateApk(
         "Размер APK отсутствует или превышает безопасный лимит."
     }
     require(isTrustedUpdateDownloadUrl(asset.downloadUrl, initialRequest = true)) {
-        "Адрес APK не принадлежит официальному выпуску WDTT Plus."
+        "Адрес APK не принадлежит официальному выпуску PanksVPN."
     }
     val appContext = context.applicationContext
     val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
@@ -419,7 +419,7 @@ suspend fun downloadUpdateApk(
                         val now = System.currentTimeMillis()
                         val elapsed = now - directStartedAt
                         if (shouldFallbackSlowDirectUpdateDownload(relayAvailable, downloaded, elapsed)) {
-                            throw IOException("Прямая загрузка слишком медленная; переключаюсь на WDTT Plus")
+                            throw IOException("Прямая загрузка слишком медленная; переключаюсь на PanksVPN")
                         }
                         if (now - lastEmitAt >= 250L || downloaded == total) {
                             lastEmitAt = now
@@ -520,7 +520,7 @@ internal fun isTrustedUpdateDownloadUrl(
     if (initialRequest) {
         return host == "github.com" &&
             uri.path.orEmpty().startsWith(
-                "/PanksNotDead/WDTT-Plus/releases/download/",
+                "/PanksNotDead/PanksVPN/releases/download/",
                 ignoreCase = true,
             )
     }
@@ -546,7 +546,7 @@ private fun validateUpdatePackage(context: Context, apkFile: File) {
         installedSigners.isEmpty() ||
         archiveSigners != installedSigners
     ) {
-        throw SecurityException("Подпись APK не совпадает с установленным WDTT Plus.")
+        throw SecurityException("Подпись APK не совпадает с установленным PanksVPN.")
     }
 }
 
@@ -700,7 +700,7 @@ private fun fetchReleaseFromLatestEndpoint(budget: UpdateCheckBudget): AppReleas
 private fun fetchReleaseByTag(tag: String, budget: UpdateCheckBudget): AppReleaseInfo? {
     val normalizedTag = normalizeVersionTag(tag)
     if (normalizedTag.isBlank()) return null
-    val response = fetchGitHubApi("https://api.github.com/repos/PanksNotDead/WDTT-Plus/releases/tags/$normalizedTag", budget)
+    val response = fetchGitHubApi("https://api.github.com/repos/PanksNotDead/PanksVPN/releases/tags/$normalizedTag", budget)
         ?: return null
     val json = try {
         JSONObject(response)
@@ -897,7 +897,7 @@ private fun String.safeUpdateAssetName(): String {
     val cleaned = replace(Regex("[^A-Za-z0-9._-]+"), "-")
         .trim('-', '.', '_')
         .takeIf { it.isNotBlank() }
-        ?: "WDTT-Plus-update.apk"
+        ?: "PanksVPN-update.apk"
     return if (cleaned.endsWith(".apk", ignoreCase = true)) cleaned else "$cleaned.apk"
 }
 

@@ -416,7 +416,7 @@ internal fun buildPrivateDnsProblemItem(
         title = "Android Private DNS",
         status = state.display,
         details = "На активной физической сети включён Private DNS ($modeText). $problemText. Private DNS может быть не причиной, но при блокировке или сбоях DoT он влияет на системный DNS Android.",
-        recommendation = "Если подключение WDTT Plus или VKCalls нестабильно, откройте настройки сети Android и временно переключите «Частный DNS» в режим «Авто» или «Выкл», затем повторите диагностику.",
+        recommendation = "Если подключение PanksVPN или VKCalls нестабильно, откройте настройки сети Android и временно переключите «Частный DNS» в режим «Авто» или «Выкл», затем повторите диагностику.",
         severity = DeviceCheckSeverity.Warning,
         action = DeviceCheckAction.NetworkSettings,
     )

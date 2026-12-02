@@ -19,10 +19,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import com.wdtt.plus.vk.VkCallSessionStore
-import com.wdtt.plus.vk.VkServerAuthFailure
-import com.wdtt.plus.vk.VkServerAuthNetwork
-import com.wdtt.plus.vk.VkServerAuthProtocol
-import com.wdtt.plus.vk.VkServerAuthStore
 import java.net.InetAddress
 import java.text.SimpleDateFormat
 import java.security.MessageDigest
@@ -351,8 +347,6 @@ enum class ConnectionIssueKind {
     GENERAL,
     ACCESS,
     PROXY_PORT_IN_USE,
-    /** Сервер требует вход через VK; UI показывает кнопку «Войти через VK». */
-    VK_AUTH,
     /** VK запретил анонимный вход в звонки; UI показывает «Войти в VK». */
     VK_CALL_LOGIN,
 }
@@ -385,7 +379,7 @@ internal fun proxyErrorPresentation(payload: String): ProxyErrorPresentation {
             issue = ConnectionIssue(
                 title = "Порт прокси уже занят",
                 action = endpointText +
-                    "Порт ${port ?: "прокси"} уже используется другим приложением или предыдущим процессом WDTT Plus. " +
+                    "Порт ${port ?: "прокси"} уже используется другим приложением или предыдущим процессом PanksVPN. " +
                     "Выберите другой порт в настройках прокси.",
                 kind = ConnectionIssueKind.PROXY_PORT_IN_USE,
             ),
@@ -1248,14 +1242,14 @@ object TunnelManager {
 
     fun noteProxyCapturedByVpn() {
         setConnectionIssue(
-            title = "Внешний VPN перехватил WDTT Plus",
+            title = "Внешний VPN перехватил PanksVPN",
             action = "Чтобы не возникала петля и лишний трафик, прокси остановлен. " +
-                "В настройках внешнего VPN исключите WDTT Plus (com.wdtt.plus) " +
-                "из VPN-маршрутизации, затем запустите WDTT Plus и внешний VPN снова.",
+                "В настройках внешнего VPN исключите PanksVPN (com.wdtt.plus) " +
+                "из VPN-маршрутизации, затем запустите PanksVPN и внешний VPN снова.",
         )
         updateWarningLog(
             "proxy_captured_by_vpn",
-            "[ПРОКСИ] Внешний VPN направил транспорт WDTT Plus обратно в локальный прокси. " +
+            "[ПРОКСИ] Внешний VPN направил транспорт PanksVPN обратно в локальный прокси. " +
                 "Соединение остановлено до образования петли; исключите com.wdtt.plus " +
                 "из маршрутизации внешнего VPN.",
             2,
@@ -1415,7 +1409,7 @@ object TunnelManager {
         if (isCaptchaInProgress()) {
             setConnectionIssue(
                 "Ожидается решение капчи",
-                "WDTT Plus не будет перезапускать транспорт, пока открыта VK Captcha, чтобы не плодить новые проверки VK."
+                "PanksVPN не будет перезапускать транспорт, пока открыта VK Captcha, чтобы не плодить новые проверки VK."
             )
             return null
         }
@@ -1429,7 +1423,7 @@ object TunnelManager {
         if (recoverableNetworkErrorAtMs == 0L && stalePositiveWorkers) {
             noteRecoverableNetworkIssue(
                 "Соединение не подаёт признаков жизни",
-                "Давно нет свежей статистики от рабочих потоков. WDTT Plus попробует восстановить транспорт автоматически."
+                "Давно нет свежей статистики от рабочих потоков. PanksVPN попробует восстановить транспорт автоматически."
             )
         }
         if (recoverableNetworkErrorAtMs == 0L) return null
@@ -1450,7 +1444,7 @@ object TunnelManager {
             if (now - lastRecoveryAtMs < stopDelayMs) return null
             setConnectionIssue(
                 "Соединение остановлено после сбоя",
-                "WDTT Plus несколько раз не смог восстановить связь и остановил соединение безопасно."
+                "PanksVPN несколько раз не смог восстановить связь и остановил соединение безопасно."
             )
             return NetworkRecoveryAction.StopVpn
         }
@@ -1481,7 +1475,7 @@ object TunnelManager {
         } else {
             setConnectionIssue(
                 "Соединение остановлено после сбоя",
-                "Мягкие попытки не восстановили связь. WDTT Plus безопасно остановит соединение."
+                "Мягкие попытки не восстановили связь. PanksVPN безопасно остановит соединение."
             )
             NetworkRecoveryAction.StopVpn
         }
@@ -1532,7 +1526,7 @@ object TunnelManager {
             )
             NetworkRecoveryAction.StopVpn -> setConnectionIssue(
                 "Соединение остановлено после сбоя",
-                "Повторные попытки не восстановили связь. WDTT Plus безопасно остановит соединение."
+                "Повторные попытки не восстановили связь. PanksVPN безопасно остановит соединение."
             )
         }
         return action
@@ -2131,7 +2125,6 @@ object TunnelManager {
                         customVkClientSecret = if (params.customVkCredentialsEnabled) params.customVkClientSecret else "",
                         socksUsername = if (params.socksAuthEnabled) params.socksUsername else "",
                         socksPassword = if (params.socksAuthEnabled) params.socksPassword else "",
-                        vkAuthToken = VkServerAuthNetwork.tokenForConnection(appContext, params.peer),
                         vkCallCookie = VkCallSessionStore(appContext).header(),
                     )
                 )
@@ -2255,7 +2248,7 @@ object TunnelManager {
                         }
                         noteRecoverableNetworkIssue(
                             "Не определяется адрес сервера",
-                            "DNS временно не отвечает. WDTT Plus ждёт восстановления сети и не завершает транспорт.",
+                            "DNS временно не отвечает. PanksVPN ждёт восстановления сети и не завершает транспорт.",
                         )
                         setConnectionIssue(
                             "Ожидание адреса сервера",
@@ -2551,44 +2544,6 @@ object TunnelManager {
                             return@forEachLine
                         }
 
-                        VkServerAuthProtocol.parseSignal(lineTrim)?.let { signal ->
-                            var alreadyLoggedIn = false
-                            lastContext?.let { context ->
-                                val vkStore = VkServerAuthStore(context)
-                                signal.app?.let { app ->
-                                    vkStore.rememberServer(currentParams?.peer, app)
-                                }
-                                if (signal.failure == VkServerAuthFailure.INVALID) {
-                                    vkStore.clearToken(signal.appId)
-                                }
-                                // Первый запуск к серверу идёт без токена: сервер ещё не
-                                // сообщил свой app_id. Если вход в это VK-приложение уже
-                                // есть, достаточно подключиться снова.
-                                alreadyLoggedIn = signal.failure == VkServerAuthFailure.REQUIRED &&
-                                    signal.appId != null &&
-                                    vkStore.session(signal.appId)?.isValid() == true
-                            }
-                            val title = VkServerAuthProtocol.issueTitle(signal.failure)
-                            setConnectionIssue(
-                                title,
-                                if (alreadyLoggedIn) {
-                                    "Вход через VK для этого сервера уже выполнен. Нажмите «Подключить» ещё раз."
-                                } else {
-                                    VkServerAuthProtocol.issueAction(signal.failure)
-                                },
-                                kind = if (!alreadyLoggedIn && VkServerAuthProtocol.canLogin(signal.failure)) {
-                                    ConnectionIssueKind.VK_AUTH
-                                } else {
-                                    ConnectionIssueKind.GENERAL
-                                },
-                            )
-                            handleCriticalError(
-                                "\uD83D\uDD12 $title. Воркеры остановлены.",
-                                TunnelStopReason.CriticalError,
-                            )
-                            return@forEachLine
-                        }
-
                         val accessExpired = isExpiredAccessAuthFailure(lineTrim)
                         val reason = when {
                             lineTrim.contains("неверный пароль") -> "Неверный пароль подключения"
@@ -2658,7 +2613,7 @@ object TunnelManager {
                         } else {
                             noteRecoverableNetworkIssue(
                                 "Канал транспорта закрылся с ошибкой",
-                                "WDTT Plus переподключит транспорт, если связь не восстановится сама."
+                                "PanksVPN переподключит транспорт, если связь не восстановится сама."
                             )
                             updateWarningLog(
                                 "transport_reader_error",
@@ -2750,7 +2705,7 @@ object TunnelManager {
                                     refusedCount = 0
                                     noteRecoverableNetworkIssue(
                                         "Сеть временно недоступна",
-                                        "Транспорт получил много сетевых таймаутов. WDTT Plus попробует восстановить соединение автоматически; если сеть не вернётся, соединение будет безопасно остановлено позже.",
+                                        "Транспорт получил много сетевых таймаутов. PanksVPN попробует восстановить соединение автоматически; если сеть не вернётся, соединение будет безопасно остановлено позже.",
                                         hardFailure = isHardNetworkFailure(lineTrim),
                                         confirmedUserTrafficFailure = true,
                                     )
@@ -2838,7 +2793,7 @@ object TunnelManager {
                                     lastStagnantTrafficIssueAtMs = now
                                     setConnectionIssue(
                                         "Трафик туннеля остановился",
-                                        "Активные воркеры есть, но счётчики трафика долго не меняются. WDTT Plus попробует восстановить транспорт автоматически."
+                                        "Активные воркеры есть, но счётчики трафика долго не меняются. PanksVPN попробует восстановить транспорт автоматически."
                                     )
                                 } else if (
                                     shouldResetNetworkRecoveryFromStats(
@@ -2881,7 +2836,7 @@ object TunnelManager {
                                 when (workerRetry.first) {
                                     "worker_turn_allocate_retry" -> noteRecoverableNetworkIssue(
                                         "TURN/UDP не отвечает",
-                                        "VK API выдал TURN-данные, но TURN Allocate не получил ответ. WDTT Plus попробует другие TURN-пути и повторы; если ошибка повторяется, оператор может ограничивать UDP/TURN."
+                                        "VK API выдал TURN-данные, но TURN Allocate не получил ответ. PanksVPN попробует другие TURN-пути и повторы; если ошибка повторяется, оператор может ограничивать UDP/TURN."
                                     )
                                     "worker_dtls_retry" -> noteRecoverableNetworkIssue(
                                         "VPS не отвечает на DTLS",
@@ -2905,7 +2860,7 @@ object TunnelManager {
                                     text.contains("системный DNS", true) -> {
                                     noteRecoverableNetworkIssue(
                                         "Прямой DNS клиента недоступен",
-                                        "Оператор не ответил на прямые DNS-запросы клиента. WDTT Plus использует системный DNS устройства для этого запуска."
+                                        "Оператор не ответил на прямые DNS-запросы клиента. PanksVPN использует системный DNS устройства для этого запуска."
                                     )
                                     updateWarningLog(
                                         "dns_system_fallback",
@@ -3156,9 +3111,9 @@ object TunnelManager {
                                     noteRecoverableNetworkIssue(
                                         if (userTrafficStalled) "Нет ответа на пользовательский трафик" else "Транспорт потерял ответ сервера",
                                         if (userTrafficStalled) {
-                                            "Трафик уже передан в соединение, но сервер не ответил. WDTT Plus восстановит транспорт или безопасно остановит соединение."
+                                            "Трафик уже передан в соединение, но сервер не ответил. PanksVPN восстановит транспорт или безопасно остановит соединение."
                                         } else {
-                                            "Keepalive от сервера не пришёл. WDTT Plus перезапустит транспорт, если связь не восстановится сама."
+                                            "Keepalive от сервера не пришёл. PanksVPN перезапустит транспорт, если связь не восстановится сама."
                                         },
                                         // Нативный клиент уже выдержал собственный таймаут
                                         // неотвеченного пользовательского трафика. Keepalive
@@ -3228,29 +3183,29 @@ object TunnelManager {
                             if (errorKey == "err_hard_network") {
                                 noteRecoverableNetworkIssue(
                                     "Сеть телефона недоступна для транспорта",
-                                    "WDTT Plus попробует быстро восстановить транспорт. Если связь не вернётся, соединение будет безопасно остановлено.",
+                                    "PanksVPN попробует быстро восстановить транспорт. Если связь не вернётся, соединение будет безопасно остановлено.",
                                     hardFailure = true
                                 )
                             } else if (errorKey == "err_local_dns_refused") {
                                 noteRecoverableNetworkIssue(
                                     "DNS телефона не отвечает",
-                                    "Локальный DNS вернул отказ. WDTT Plus попробует быстро восстановить транспорт, затем безопасно остановит соединение, если интернет не вернётся.",
+                                    "Локальный DNS вернул отказ. PanksVPN попробует быстро восстановить транспорт, затем безопасно остановит соединение, если интернет не вернётся.",
                                     hardFailure = true
                                 )
                             } else if (errorKey == "err_vk_dns") {
                                 noteRecoverableNetworkIssue(
                                     "DNS до VK недоступен",
-                                    "WDTT Plus попробует восстановить транспорт автоматически. Если не восстановится, проверьте обычный интернет и DNS на устройстве."
+                                    "PanksVPN попробует восстановить транспорт автоматически. Если не восстановится, проверьте обычный интернет и DNS на устройстве."
                                 )
                             } else if (errorKey == "err_vk_https") {
                                 noteRecoverableNetworkIssue(
                                     "HTTPS до VK/OK не отвечает",
-                                    "DNS сработал, но HTTPS-запрос к VK/OK не завершился. WDTT Plus попробует восстановить транспорт; если повторяется, проверьте ограничения сети оператора."
+                                    "DNS сработал, но HTTPS-запрос к VK/OK не завершился. PanksVPN попробует восстановить транспорт; если повторяется, проверьте ограничения сети оператора."
                                 )
                             } else if (errorKey == "err_timeout" || errorKey == "err_conn_refused") {
                                 noteRecoverableNetworkIssue(
                                     "Транспорт не отвечает",
-                                    "WDTT Plus попробует переподключиться. Если ошибка повторяется, проверьте сеть, VK-хеш и доступность UDP-порта сервера."
+                                    "PanksVPN попробует переподключиться. Если ошибка повторяется, проверьте сеть, VK-хеш и доступность UDP-порта сервера."
                                 )
                             }
                             val recoverableError = errorKey in setOf(
@@ -3917,7 +3872,7 @@ object TunnelManager {
         resetNetworkRecoveryState()
         setConnectionIssue(
             "VPN остановлен, чтобы вернуть интернет",
-            "После пробуждения телефона WDTT Plus не увидел свежей активности туннеля и выключил VPN, чтобы интернет вернулся напрямую."
+            "После пробуждения телефона PanksVPN не увидел свежей активности туннеля и выключил VPN, чтобы интернет вернулся напрямую."
         )
         updateLog(
             "wake_rescue_fail_open",
@@ -3959,7 +3914,7 @@ object TunnelManager {
             if (peerDnsUnavailable) {
                 "Сеть вернулась, но DNS долго не мог определить адрес сервера. Проверьте адрес профиля и DNS либо попробуйте другую сеть."
             } else {
-                "WDTT Plus несколько раз не смог восстановить транспорт после сетевой ошибки. Включите соединение снова, когда сеть стабилизируется."
+                "PanksVPN несколько раз не смог восстановить транспорт после сетевой ошибки. Включите соединение снова, когда сеть стабилизируется."
             }
         )
         updateLog(
@@ -4079,7 +4034,7 @@ object TunnelManager {
             updateWarningLog(
                 "vpn_interface_dropped",
                 "[VPN] Android передал VPN-слот другому приложению. " +
-                    "WDTT Plus уступает слот и не будет включать VPN повторно.",
+                    "PanksVPN уступает слот и не будет включать VPN повторно.",
                 50,
             )
         } else if (!vpnSlotYieldRequested.value) {

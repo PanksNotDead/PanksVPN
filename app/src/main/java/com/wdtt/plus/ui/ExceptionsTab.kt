@@ -213,6 +213,24 @@ fun ExceptionsTab(
         TunnelManager.scheduleWireGuardReload(profileIndex)
     }
 
+    // PanksVPN: в режиме ЧС быстрые исключения включены по умолчанию —
+    // один раз на профиль, после загрузки списка приложений.
+    LaunchedEffect(routingReady, isWhitelist, isLoadingApps, visibleProfileIndex) {
+        if (!routingReady || isWhitelist || isLoadingApps) return@LaunchedEffect
+        val detected = appsList
+            .filter { matchesQuickExclusionApp(it.name, it.packageName) }
+            .map(AppItem::packageName)
+            .toSet()
+        if (detected.isEmpty()) return@LaunchedEffect
+        runCatching { settingsStore.applyDefaultQuickExclusionsOnce(detected, visibleProfileIndex) }
+            .onSuccess { added ->
+                if (added != null) {
+                    quickExcludeStatus = "Быстрые исключения добавлены автоматически: $added. Уберите ненужные."
+                    if (added > 0) scheduleWireGuardReload(visibleProfileIndex)
+                }
+            }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri: Uri? ->
@@ -690,13 +708,13 @@ private fun Socks5RoutingUnavailable() {
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    "В режиме SOCKS5 WDTT Plus не перехватывает приложения и адреса. Настройте маршруты, исключения и прямой выход в Exclave, NekoBox или другом приложении, которое подключается к локальному прокси.",
+                    "В режиме SOCKS5 PanksVPN не перехватывает приложения и адреса. Настройте маршруты, исключения и прямой выход в Exclave, NekoBox или другом приложении, которое подключается к локальному прокси.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    "Сохранённые списки WDTT Plus не удалены и снова появятся после выбора системного VPN.",
+                    "Сохранённые списки PanksVPN не удалены и снова появятся после выбора системного VPN.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -1200,7 +1218,7 @@ private fun RoutingHelpDialog(help: RoutingHelp, onDismiss: () -> Unit) {
 
         RoutingHelp.QUICK_EXCLUSIONS -> {
             title = "Быстрые исключения"
-            body = "Работают только в режиме ЧС. WDTT Plus найдёт установленные приложения, которым часто нужен прямой мобильный интернет, и добавит их в ЧС. Уже выбранные приложения не дублируются; список можно изменить вручную."
+            body = "Работают только в режиме ЧС. PanksVPN найдёт установленные приложения, которым часто нужен прямой мобильный интернет, и добавит их в ЧС. Уже выбранные приложения не дублируются; список можно изменить вручную."
         }
 
         RoutingHelp.ADDRESSES -> {
@@ -1457,6 +1475,24 @@ private val VpnAddressType.label: String
 
 private fun String.toVpnPackageSet(): Set<String> =
     split(',').map(String::trim).filter(String::isNotEmpty).toSet()
+
+/**
+ * PanksVPN: при запуске приложения один раз добавляет быстрые исключения в ЧС
+ * каждого VPN-профиля, работающего в режиме чёрного списка.
+ */
+internal suspend fun applyDefaultQuickExclusionsForAllProfiles(context: Context, settingsStore: SettingsStore) {
+    val detected = loadInstalledApps(context)
+        .filter { matchesQuickExclusionApp(it.name, it.packageName) }
+        .map(AppItem::packageName)
+        .toSet()
+    if (detected.isEmpty()) return
+    for (profile in 0 until SettingsStore.VPN_PROFILE_COUNT) {
+        val routing = runCatching { settingsStore.vpnRoutingSettingsForProfile(profile) }.getOrNull() ?: continue
+        if (routing.isWhitelist) continue
+        val added = runCatching { settingsStore.applyDefaultQuickExclusionsOnce(detected, profile) }.getOrNull()
+        if (added != null && added > 0) TunnelManager.scheduleWireGuardReload(profile)
+    }
+}
 
 private fun loadInstalledApps(context: Context): List<AppItem> {
     val packageManager = context.packageManager

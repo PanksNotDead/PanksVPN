@@ -69,25 +69,11 @@ data class ServerAdminState(
     val traffic: ServerTrafficPeriod,
     val adminTraffic: ServerTrafficPeriod,
     val adminProfile: ServerAdminProfileInfo,
-    val clients: List<ServerClientInfo>,
-    val vkAuth: ServerVkAuthInfo = ServerVkAuthInfo(),
+    val clients: List<ServerClientInfo>
 ) {
     val linkHost: String
         get() = publicHost.ifBlank { "" }
 }
-
-/** Состояние VK-авторизации сервера. Сервисный ключ сервер никогда не возвращает. */
-data class ServerVkAuthInfo(
-    val supported: Boolean = false,
-    val enabled: Boolean = false,
-    val appId: Long = 0,
-    /** "vkid" — VK ID OAuth 2.1, "legacy" — implicit OAuth + сервисный ключ. */
-    val flow: String = "vkid",
-    val redirectUri: String = "",
-    val hasServiceToken: Boolean = false,
-    val ownerVkIds: List<Long> = emptyList(),
-    val denials: Long = 0,
-)
 
 data class ServerTrafficValue(val down: Long = 0, val up: Long = 0)
 
@@ -361,7 +347,7 @@ object ServerAdminClient {
                 )
                 val savedClient = relabeled.createdClient ?: updated.createdClient
                 if (requestedLabel.isNotBlank() && savedClient?.label.isNullOrBlank()) {
-                    throw IllegalStateException("Название не сохранилось на сервере. Попробуйте обновить сервер WDTT Plus и повторить.")
+                    throw IllegalStateException("Название не сохранилось на сервере. Попробуйте обновить сервер PanksVPN и повторить.")
                 }
                 relabeled.copy(
                     message = updated.message,
@@ -413,29 +399,6 @@ object ServerAdminClient {
             )
         }
     }
-
-    /**
-     * Включает или выключает режим «пароль + VK». Пустой [serviceToken] сохраняет
-     * ключ, уже записанный на сервере. Аргументы передаются в закрытом JSON через
-     * stdin, а не в командной строке процесса.
-     */
-    suspend fun setVkAuth(
-        target: ServerAdminTarget,
-        enabled: Boolean,
-        appId: Long,
-        legacyFlow: Boolean,
-        redirectUri: String,
-        serviceToken: String,
-        ownerIds: String,
-    ): ServerAdminActionResult = runArgsAction(target, buildList {
-        add("vk-auth-set")
-        add("--enabled=$enabled")
-        if (appId > 0) add("--app-id=$appId")
-        add("--flow=${if (legacyFlow) "legacy" else "vkid"}")
-        add("--redirect-uri=${redirectUri.trim()}")
-        if (serviceToken.isNotBlank()) add("--service-token=${serviceToken.trim()}")
-        add("--owner-ids=${ownerIds.trim()}")
-    })
 
     suspend fun refreshPublicHost(target: ServerAdminTarget): ServerAdminActionResult =
         runArgsAction(target, listOf("refresh-public-ip"))
@@ -646,7 +609,7 @@ object ServerAdminClient {
                     )
                     return withSession(target, safeReadOnly = true) { ssh -> callAdmin(ssh, target, args, timeout) }
                 }
-                val directText = directFailure?.message.orEmpty().substringBefore(" WDTT Plus")
+                val directText = directFailure?.message.orEmpty().substringBefore(" PanksVPN")
                 throw IllegalStateException(
                     buildString {
                         append("Безопасная операция не выполнена через активный WDTT: ")
@@ -804,7 +767,7 @@ object ServerAdminClient {
         if (restartRequired) {
             throw IllegalStateException(
                 "Сервер вернул старый режим сохранения через перезапуск. " +
-                    "Переустановите сервер из этой версии WDTT Plus, чтобы изменения применялись на живую."
+                    "Переустановите сервер из этой версии PanksVPN, чтобы изменения применялись на живую."
             )
         }
         val createdClient = json.optJSONObject("password")?.let(::parseClient)
@@ -854,26 +817,7 @@ object ServerAdminClient {
             traffic = parseTrafficPeriod(server.optJSONObject("traffic")),
             adminTraffic = parseTrafficPeriod(server.optJSONObject("admin_traffic")),
             adminProfile = parseAdminProfile(server.optJSONObject("admin_profile"), defaultPorts),
-            clients = clients,
-            vkAuth = parseVkAuth(server),
-        )
-    }
-
-    private fun parseVkAuth(server: JSONObject): ServerVkAuthInfo {
-        val json = server.optJSONObject("vk_auth") ?: return ServerVkAuthInfo()
-        val owners = buildList {
-            val raw = json.optJSONArray("owner_vk_ids") ?: return@buildList
-            for (i in 0 until raw.length()) raw.optLong(i).takeIf { it > 0 }?.let(::add)
-        }
-        return ServerVkAuthInfo(
-            supported = true,
-            enabled = json.optBoolean("enabled", false),
-            appId = json.optLong("app_id", 0L),
-            flow = json.optString("flow", "vkid").ifBlank { "vkid" },
-            redirectUri = json.optString("redirect_uri", ""),
-            hasServiceToken = json.optBoolean("has_service_token", false),
-            ownerVkIds = owners,
-            denials = server.optLong("vk_auth_denials", 0L),
+            clients = clients
         )
     }
 
@@ -1011,15 +955,15 @@ object ServerAdminClient {
         val lower = text.lowercase()
         return when {
             "no_passwords_json" in lower ->
-                "на сервере не найдена база WDTT Plus. Сначала выполните деплой."
+                "на сервере не найдена база PanksVPN. Сначала выполните деплой."
             "admin_socket_unavailable" in lower ->
-                "сервер ещё не поддерживает управление без перезапуска. Переустановите сервер из этой версии WDTT Plus."
+                "сервер ещё не поддерживает управление без перезапуска. Переустановите сервер из этой версии PanksVPN."
             "неизвестная admin-команда" in lower || "flag provided but not defined" in lower ->
-                "сервер ещё не поддерживает перенос или смену пароля клиента. Выполните установку сервера с сохранением данных из этой версии WDTT Plus."
+                "сервер ещё не поддерживает перенос или смену пароля клиента. Выполните установку сервера с сохранением данных из этой версии PanksVPN."
             "главный пароль" in lower ->
                 "главный пароль администратора не совпадает с сервером."
             "no such file" in lower || "not found" in lower && "wdtt-server" in lower ->
-                "на сервере старый wdtt-server без admin-команд. Переустановите сервер из этой версии WDTT Plus."
+                "на сервере старый wdtt-server без admin-команд. Переустановите сервер из этой версии PanksVPN."
             "permission denied" in lower || "authentication failed" in lower || "auth fail" in lower ->
                 "не удалось войти по SSH. Проверьте логин, SSH-пароль или приватный ключ, пароль ключа и порт."
             "root privileges required" in lower || "sudo not found" in lower ->

@@ -54,7 +54,7 @@ object ClientTransferCodec {
     fun decode(value: String): ClientTransferPayload {
         val json = runCatching { JSONObject(value.trim()) }
             .getOrElse { throw IllegalArgumentException("Данные клиента повреждены или имеют неверный формат.") }
-        require(json.optString("format") == CLIENT_TRANSFER_FORMAT) { "Это не файл переноса клиента WDTT Plus." }
+        require(json.optString("format") == CLIENT_TRANSFER_FORMAT) { "Это не файл переноса клиента PanksVPN." }
         require(json.optInt("version", -1) == CLIENT_TRANSFER_VERSION) { "Версия файла клиента не поддерживается." }
         val password = json.optString("password")
         ClientPasswordRules.validate(password)?.let { throw IllegalArgumentException(it) }

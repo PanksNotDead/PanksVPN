@@ -128,7 +128,7 @@ private fun ManagedProfileTransferExplanation(
                 "не переносит привязку к устройству.\n\n" +
                 "Откройте этот сервис под своим аккаунтом, выберите нужный профиль и " +
                 "воспользуйтесь сменой устройства. После подтверждения получите новую " +
-                "ссылку и откройте её в WDTT Plus на новом устройстве."
+                "ссылку и откройте её в PanksVPN на новом устройстве."
         },
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -248,7 +248,7 @@ fun TransferCenterDialog(
                     cameraLauncher.launch(
                         ScanOptions()
                             .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                            .setPrompt("Наведите камеру на QR-код WDTT Plus")
+                            .setPrompt("Наведите камеру на QR-код PanksVPN")
                             .setBeepEnabled(false)
                             .setCaptureActivity(QrCaptureActivity::class.java)
                             .setOrientationLocked(false)
@@ -304,7 +304,7 @@ fun TransferCenterDialog(
                                 link
                             )
                         }
-                        shareUri(context, uri, WdttDocument.MIME_TYPE, "Передать подключение WDTT Plus")
+                        shareUri(context, uri, WdttDocument.MIME_TYPE, "Передать подключение PanksVPN")
                     }
                 }
             }
@@ -372,7 +372,7 @@ fun TransferCenterDialog(
                                 context,
                                 uri,
                                 WdttDocument.LEGACY_TRANSFER_MIME_TYPE,
-                                "Передать настройки WDTT Plus"
+                                "Передать настройки PanksVPN"
                             )
                         }
                     }
@@ -393,7 +393,7 @@ fun TransferCenterDialog(
                     val uri = withContext(Dispatchers.IO) {
                         TransferFiles.writeQrPng(context, fileName, bitmap)
                     }
-                    shareUri(context, uri, "image/png", "Передать QR-код WDTT Plus")
+                    shareUri(context, uri, "image/png", "Передать QR-код PanksVPN")
                 }
             },
             onSave = {
@@ -436,7 +436,7 @@ fun AdminImportDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (decrypted == null) {
-                    Text("Источник: WDTT Plus ${preview?.sourceVersion ?: "?"}. Для расшифровки введите пароль, заданный при передаче.")
+                    Text("Источник: PanksVPN ${preview?.sourceVersion ?: "?"}. Для расшифровки введите пароль, заданный при передаче.")
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it; error = null },
@@ -559,7 +559,7 @@ private fun QrDisplayDialog(
                         Icon(Icons.Default.Close, contentDescription = "Закрыть", modifier = Modifier.size(20.dp))
                     }
                 }
-                Image(bitmap = bitmap.asImageBitmap(), contentDescription = "QR-код WDTT Plus", modifier = Modifier.fillMaxWidth())
+                Image(bitmap = bitmap.asImageBitmap(), contentDescription = "QR-код PanksVPN", modifier = Modifier.fillMaxWidth())
                 Text("QR содержит секретные данные. Не публикуйте изображение.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -609,7 +609,7 @@ private fun shareText(context: Context, text: String) {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
     }
-    context.startActivity(Intent.createChooser(intent, "Передать подключение WDTT Plus"))
+    context.startActivity(Intent.createChooser(intent, "Передать подключение PanksVPN"))
 }
 
 private fun String.safeQrFileName(): String =

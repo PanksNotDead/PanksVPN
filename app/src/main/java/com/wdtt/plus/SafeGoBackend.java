@@ -352,7 +352,7 @@ public final class SafeGoBackend implements Backend {
     /** Raised when Android atomically refuses an automatic establish attempt. */
     public static final class VpnSlotUnavailableException extends Exception {
         public VpnSlotUnavailableException() {
-            super("Android VPN slot is not available to WDTT Plus");
+            super("Android VPN slot is not available to PanksVPN");
         }
     }
 

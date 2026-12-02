@@ -102,7 +102,7 @@ object TransferFiles {
 
     private fun loadAppIcon(context: Context): Bitmap {
         val drawable = ContextCompat.getDrawable(context, R.mipmap.ic_launcher)?.mutate()
-            ?: throw IllegalStateException("Не удалось загрузить иконку WDTT Plus.")
+            ?: throw IllegalStateException("Не удалось загрузить иконку PanksVPN.")
         val size = 192
         return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
             val canvas = Canvas(bitmap)
@@ -123,7 +123,7 @@ object TransferFiles {
             textSize = footerHeight * 0.30f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val label = "WDTT Plus"
+        val label = "PanksVPN"
         val spacing = footerHeight * 0.14f
         val groupWidth = iconSize + spacing + textPaint.measureText(label)
         val iconLeft = (qr.width - groupWidth) / 2f
@@ -213,7 +213,7 @@ object TransferFiles {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/WDTT Plus")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PanksVPN")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
         }

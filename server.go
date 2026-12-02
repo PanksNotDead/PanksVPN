@@ -249,7 +249,6 @@ type ClientDevice struct {
 	TimeZone       string `json:"time_zone,omitempty"`
 	RemoteIP       string `json:"remote_ip,omitempty"`
 	LastSeenAt     int64  `json:"last_seen_at,omitempty"`
-	VKUserID       int64  `json:"vk_user_id,omitempty"` // последний подтверждённый VK-аккаунт
 }
 
 type PasswordEntry struct {
@@ -265,7 +264,6 @@ type PasswordEntry struct {
 	Ports          string                   `json:"ports,omitempty"` // "dtls,wg,tun"
 	IsDeactivated  bool                     `json:"is_deactivated,omitempty"`
 	BindHistory    []BindHistoryEntry       `json:"bind_history,omitempty"`
-	VKUserID       int64                    `json:"vk_user_id,omitempty"` // последний подтверждённый VK-аккаунт
 }
 
 type TrafficImport struct {
@@ -311,8 +309,6 @@ type BindHistoryEntry struct {
 
 type Database struct {
 	MainPassword   string                    `json:"main_password"`
-	AdminID        string                    `json:"admin_id"`
-	BotToken       string                    `json:"bot_token"`
 	DNS            string                    `json:"dns,omitempty"`
 	MaxPasswords   int                       `json:"max_passwords,omitempty"`
 	DefaultPorts   string                    `json:"default_ports,omitempty"`
@@ -323,7 +319,6 @@ type Database struct {
 	AdminTraffic   []TrafficBucket           `json:"admin_traffic,omitempty"`
 	Passwords      map[string]*PasswordEntry `json:"passwords"`
 	Devices        map[string]*ClientDevice  `json:"devices"`
-	VKAuth         *VKAuthConfig             `json:"vk_auth,omitempty"`
 }
 
 type deviceInfoPayload struct {
@@ -656,7 +651,7 @@ func adminDeviceIDSet(loaded *Database) map[string]struct{} {
 	return result
 }
 
-func initDB(dir, mainPass, adminID, botToken, dnsValue string) error {
+func initDB(dir, mainPass, dnsValue string) error {
 	dbFile = filepath.Join(dir, "passwords.json")
 	loaded, err := loadDatabaseFile(dbFile)
 	if err != nil {
@@ -679,12 +674,6 @@ func initDB(dir, mainPass, adminID, botToken, dnsValue string) error {
 	db = loaded
 	if mainPass != "" || db.MainPassword == "" {
 		db.MainPassword = mainPass
-	}
-	if adminID != "" || db.AdminID == "" {
-		db.AdminID = adminID
-	}
-	if botToken != "" || db.BotToken == "" {
-		db.BotToken = botToken
 	}
 	if dnsValue == "" {
 		dnsValue = db.DNS
@@ -722,19 +711,6 @@ func initDB(dir, mainPass, adminID, botToken, dnsValue string) error {
 		return fmt.Errorf("инициализация ключей обёртки: %w", err)
 	}
 	return nil
-}
-
-// botRuntimeCredentials returns the values persisted in the protected database.
-// Deploy updates intentionally do not put these values back into systemd or the
-// process command line, so every restart must use the database as the runtime
-// source of truth.
-func botRuntimeCredentials() (string, string) {
-	dbMutex.Lock()
-	defer dbMutex.Unlock()
-	if db == nil {
-		return "", ""
-	}
-	return strings.TrimSpace(db.BotToken), strings.TrimSpace(db.AdminID)
 }
 
 func saveDB() error {
@@ -1573,8 +1549,9 @@ func main() {
 	wgPort := flag.Int("wg-port", defaultInternalWGPort, "WireGuard UDP порт")
 	configDir := flag.String("config-dir", "/etc/wdtt", "директория конфигурации")
 	mainPass := flag.String("password", "", "пароль владельца")
-	adminID := flag.String("admin", "", "Telegram Admin ID")
-	botToken := flag.String("bot-token", "", "Telegram Bot Token")
+	// -admin и -bot-token принимаются только ради старых systemd-юнитов: бот удалён.
+	_ = flag.String("admin", "", "устарело, игнорируется")
+	_ = flag.String("bot-token", "", "устарело, игнорируется")
 	dnsValue := flag.String("dns", "", "DNS для WireGuard-клиентов, через запятую; пустое значение сохраняет DNS из базы")
 	maxPasswordsFlag := flag.Int("max-passwords", defaultMaxGeneratedPasswords, "максимум активных сгенерированных паролей")
 	maxWorkersFlag := flag.Int("max-workers-per-access", defaultMaxWorkersPerAccess, "максимум одновременных DTLS-воркеров одного доступа; 0 отключает лимит")
@@ -1629,7 +1606,7 @@ func main() {
 		os.Exit(0)
 	}()
 
-	if err := initDB(*configDir, *mainPass, *adminID, *botToken, *dnsValue); err != nil {
+	if err := initDB(*configDir, *mainPass, *dnsValue); err != nil {
 		log.Fatalf("[DB] Безопасный запуск остановлен: %v", err)
 	}
 
@@ -1660,8 +1637,6 @@ func main() {
 	go statsLoop(ctx, *configDir)
 	go systemMetricsLoop(ctx)
 	go expiredPasswordJanitor(ctx, wgDev)
-	storedBotToken, storedAdminID := botRuntimeCredentials()
-	go botLoop(storedBotToken, storedAdminID, wgDev)
 
 	addr, _ := net.ResolveUDPAddr("udp", *listen)
 	cert, _ := selfsign.GenerateSelfSigned()
@@ -1791,9 +1766,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 	var releaseWorker func()
 	workerAdmitted := false
 
-	// GETCONF с VK-токеном и билетом сессии длиннее прежнего, поэтому буфер
-	// первого пакета больше MTU WireGuard-пакета.
-	buf := make([]byte, 4096)
+	buf := make([]byte, 1600)
 	// GETCONF is sent immediately after the client handshake. Give it a short
 	// pre-admission window so a new authenticated transport generation can replace
 	// stale leases even when the old generation has filled the worker quota. Regular
@@ -1828,7 +1801,6 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		deviceID := "unknown"
 		password := ""
 		deviceInfo := deviceInfoPayload{}
-		rawDeviceInfo := ""
 		transportSession := ""
 		var workerRef []pathprobe.Worker
 		if len(parts) > 0 {
@@ -1841,8 +1813,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			password = parts[2]
 		}
 		if len(parts) > 3 {
-			rawDeviceInfo = parts[3]
-			deviceInfo = parseDeviceInfoPayload(rawDeviceInfo)
+			deviceInfo = parseDeviceInfoPayload(parts[3])
 		}
 		if len(parts) > 4 {
 			transportSession = strings.TrimSpace(parts[4])
@@ -1859,33 +1830,6 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			_, _ = clientConn.Write([]byte("DENIED:wrong_password"))
 			return
 		}
-
-		// VK-авторизация проверяется до занятия dbMutex: она может обратиться
-		// к VK API. Решение привязано к доступу, устройству и поколению транспорта.
-		dbMutex.Lock()
-		vkConfig := snapshotVKAuthConfigLocked()
-		vkIsMain := password != "" && db != nil && password == db.MainPassword
-		dbMutex.Unlock()
-		vkDecision := authorizeVKAccess(ctx, vkConfig, vkIsMain, vkTicketBinding{
-			DeviceID:         deviceID,
-			AccessKeyID:      wrapKeyID(password),
-			TransportSession: transportSession,
-		}, parseVKAuthPayload(rawDeviceInfo))
-		if vkDecision.Deny != "" {
-			atomic.AddInt64(&vkAuthDenials, 1)
-			_, _ = clientConn.Write([]byte("DENIED:" + vkDecision.Deny))
-			if denials := atomic.LoadInt64(&vkAuthDenials); denials <= 20 || denials%100 == 0 {
-				log.Printf(
-					"[VK] Отказ (%s): доступ %s, устройство %s: %s",
-					vkDecision.Deny,
-					maskPassword(password),
-					deviceLogRef(deviceID),
-					vkDecision.Reason,
-				)
-			}
-			return
-		}
-
 		remoteIP := remoteIPFromAddr(clientConn.RemoteAddr())
 		nowUnix := time.Now().Unix()
 		authorized := false
@@ -1973,17 +1917,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			} else {
 				applyDeviceInfo(dev, deviceInfo, remoteIP, nowUnix)
 			}
-			previousEntryVKUserID := int64(0)
-			if entry != nil {
-				previousEntryVKUserID = entry.VKUserID
-			}
 			if dev != nil {
-				if vkDecision.VKUserID > 0 {
-					dev.VKUserID = vkDecision.VKUserID
-					if entry != nil {
-						entry.VKUserID = vkDecision.VKUserID
-					}
-				}
 				if newlyBound {
 					appendBindHistory(entry, BindHistoryEntry{
 						DeviceID:   deviceID,
@@ -2005,7 +1939,6 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 					if entry != nil {
 						entry.DeviceID = previousDeviceID
 						entry.BindHistory = entry.BindHistory[:previousHistoryLength]
-						entry.VKUserID = previousEntryVKUserID
 					}
 					db.AdminProfile.DeviceIDs = previousAdminDeviceIDs
 					dev = nil
@@ -2016,9 +1949,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 				authorized = true
 				snapshot := *dev
 				connDevice = &snapshot
-				configResponse = transportCapabilities() +
-					vkTicketConfigLine(vkDecision.Ticket) +
-					buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
+				configResponse = transportCapabilities() + buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
 			} else {
 				configResponse = "NOCONF"
 			}
@@ -2085,28 +2016,15 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		clientConn.SetReadDeadline(time.Time{})
 		firstPacket = buf[:n]
 		firstStr = string(firstPacket)
-	} else {
-		// Без GETCONF нет ни VK-токена, ни билета сессии. При включённой
-		// VK-авторизации такие воркеры (старые или изменённые клиенты) не
-		// пускаются только по паролю.
-		dbMutex.Lock()
-		vkRequired := snapshotVKAuthConfigLocked().active()
-		dbMutex.Unlock()
-		if vkRequired {
-			atomic.AddInt64(&vkAuthDenials, 1)
-			_, _ = clientConn.Write([]byte("DENIED:" + vkDenyRequired))
+	} else if !workerAdmitted {
+		runtimeLease, workerLease, releaseWorker, ok =
+			acquireAccessWorkerSession(identity, clientConn)
+		if !ok {
+			sendWorkerPolicy()
 			return
 		}
-		if !workerAdmitted {
-			runtimeLease, workerLease, releaseWorker, ok =
-				acquireAccessWorkerSession(identity, clientConn)
-			if !ok {
-				sendWorkerPolicy()
-				return
-			}
-			workerAdmitted = true
-			defer releaseWorker()
-		}
+		workerAdmitted = true
+		defer releaseWorker()
 	}
 
 	switch currentAccessIdentityState(identity) {
@@ -3492,7 +3410,7 @@ func fetchOfficialUpdateMetadata(ctx context.Context, client *http.Client) (rela
 	if releaseMetadata == nil || updateVersionNumber(releaseMetadata.VersionTag) < updateVersionNumber(latestTag) {
 		return relayedUpdateMetadata{
 			VersionTag: latestTag,
-			ReleaseURL: "https://github.com/PanksNotDead/WDTT-Plus/tree/" + latestTag,
+			ReleaseURL: "https://github.com/PanksNotDead/PanksVPN/tree/" + latestTag,
 			Source:     "tag",
 		}, nil
 	}
@@ -3504,7 +3422,7 @@ func fetchLatestStableGitHubRelease(ctx context.Context, client *http.Client) (g
 	if err := fetchGitHubUpdateJSON(
 		ctx,
 		client,
-		"https://api.github.com/repos/PanksNotDead/WDTT-Plus/releases?per_page=30",
+		"https://api.github.com/repos/PanksNotDead/PanksVPN/releases?per_page=30",
 		&releases,
 	); err != nil {
 		return githubUpdateRelease{}, err
@@ -3530,7 +3448,7 @@ func fetchLatestGitHubTag(ctx context.Context, client *http.Client) (string, err
 	if err := fetchGitHubUpdateJSON(
 		ctx,
 		client,
-		"https://api.github.com/repos/PanksNotDead/WDTT-Plus/tags?per_page=100",
+		"https://api.github.com/repos/PanksNotDead/PanksVPN/tags?per_page=100",
 		&tags,
 	); err != nil {
 		return "", err
@@ -3605,7 +3523,7 @@ func isOfficialUpdateAssetURL(rawURL string) bool {
 	parsed, err := url.Parse(rawURL)
 	return err == nil && parsed.Scheme == "https" && parsed.Hostname() == "github.com" && parsed.User == nil &&
 		(parsed.Port() == "" || parsed.Port() == "443") && parsed.RawQuery == "" && parsed.Fragment == "" &&
-		strings.HasPrefix(parsed.EscapedPath(), "/PanksNotDead/WDTT-Plus/releases/download/")
+		strings.HasPrefix(parsed.EscapedPath(), "/PanksNotDead/PanksVPN/releases/download/")
 }
 
 func updateVersionNumber(value string) int {

@@ -110,7 +110,7 @@ open class NativeVkActivity : ComponentActivity() {
         override fun handleMessage(message: Message) {
             val pending = replies.remove(message.arg1) ?: return
             val answer = runCatching { JSONObject(message.data.getString("body").orEmpty()) }
-            answer.fold(pending::complete) { pending.completeExceptionally(IllegalStateException("Повреждён ответ WDTT Plus.")) }
+            answer.fold(pending::complete) { pending.completeExceptionally(IllegalStateException("Повреждён ответ PanksVPN.")) }
         }
     })
     private val connection = object : ServiceConnection {
@@ -340,7 +340,7 @@ open class NativeVkActivity : ComponentActivity() {
                     else if (operationStage == "CALL")
                     "ВК не вернул ссылку. Подробности — в «Логах»."
                     else if (operationStage in setOf("PREPARE", "IDENTITY", "PERMIT", "UPLOAD", "FINISH"))
-                        "Не удалось связаться с WDTT Plus. Вход ВК сохранён — повторите позже."
+                        "Не удалось связаться с PanksVPN. Вход ВК сохранён — повторите позже."
                     else "Не удалось завершить действие. Подробности — в «Логах».")
             } finally { busy = false }
         }
@@ -915,7 +915,7 @@ open class NativeVkActivity : ComponentActivity() {
         val result = rpc("finish")
         val document = RemoteDocumentGateway.extractLink(result.optString("document"))
             ?: error("Backend не вернул документ профиля. Повторите передачу сохранённого результата.")
-        status = "Готово. Возвращаемся в профиль WDTT Plus."
+        status = "Готово. Возвращаемся в профиль PanksVPN."
         receiver?.send(1, Bundle().apply { putString("document", document.url) })
         prefs.edit().remove("operation").commit()
         finish()

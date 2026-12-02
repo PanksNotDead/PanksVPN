@@ -438,7 +438,7 @@ object AccessLifecycleCoordinator {
                 context = appContext,
             )
             require(delivery.kind == RemoteDocumentKind.UPDATE) {
-                "WDTT Plus вернул неподходящее обновление профиля."
+                "PanksVPN вернул неподходящее обновление профиля."
             }
             require(
                 current.capability.binding.isNotBlank() &&
@@ -516,7 +516,7 @@ object AccessLifecycleCoordinator {
             context = appContext,
         )
         require(delivery.kind == RemoteDocumentKind.UPDATE) {
-            "WDTT Plus вернул неподходящее обновление профиля."
+            "PanksVPN вернул неподходящее обновление профиля."
         }
         val binding = store.remoteAccessBindingForProfile(profile)
         require(binding.isNotBlank() && delivery.binding == binding) {

@@ -291,10 +291,10 @@ object AccessLifecycleGateway {
     internal fun parseStatus(body: String): AccessLifecycleStatus {
         val root = parseRoot(body)
         require(root.optInt("version", 0) == 1) {
-            "Для проверки доступа нужна более новая версия WDTT Plus."
+            "Для проверки доступа нужна более новая версия PanksVPN."
         }
         require(root.has("allow_connect")) {
-            "WDTT Plus вернул неполное решение по профилю."
+            "PanksVPN вернул неполное решение по профилю."
         }
         val allowConnect = root.optBoolean("allow_connect", false)
         val action = root.optJSONObject("action")
@@ -329,8 +329,8 @@ object AccessLifecycleGateway {
         val revision = profile?.optLong("revision", 0)?.coerceAtLeast(0) ?: 0
         val update = if (profile?.optBoolean("update_available", false) == true) {
             val link = RemoteDocumentGateway.extractLink(profile.optString("document"))
-                ?: throw IllegalStateException("WDTT Plus вернул повреждённое обновление профиля.")
-            require(revision > 0) { "WDTT Plus вернул неполное обновление профиля." }
+                ?: throw IllegalStateException("PanksVPN вернул повреждённое обновление профиля.")
+            require(revision > 0) { "PanksVPN вернул неполное обновление профиля." }
             AccessProfileUpdate(revision = revision, link = link)
         } else {
             null
@@ -394,16 +394,16 @@ object AccessLifecycleGateway {
             }
         } ?: if (root.has("alternate_handlers")) null else emptyList()
         require(safeExternalUrl(primary)) {
-            "WDTT Plus вернул повреждённый адрес продолжения."
+            "PanksVPN вернул повреждённый адрес продолжения."
         }
         require(fallback.isBlank() || safeExternalUrl(fallback)) {
-            "WDTT Plus вернул повреждённый резервный адрес."
+            "PanksVPN вернул повреждённый резервный адрес."
         }
         require(handler.isBlank() || safePackageName(handler)) {
-            "WDTT Plus вернул повреждённый обработчик продолжения."
+            "PanksVPN вернул повреждённый обработчик продолжения."
         }
         require(alternateHandlers != null) {
-            "WDTT Plus вернул повреждённые резервные обработчики."
+            "PanksVPN вернул повреждённые резервные обработчики."
         }
         return RemoteLaunchTarget(
             primaryUrl = primary,
@@ -416,26 +416,26 @@ object AccessLifecycleGateway {
     internal fun parseActionDocument(body: String): RemoteDocumentLink {
         val root = parseRoot(body)
         require(root.optInt("version", 0) == 1) {
-            "Для действия нужна более новая версия WDTT Plus."
+            "Для действия нужна более новая версия PanksVPN."
         }
         return RemoteDocumentGateway.extractLink(root.optString("document"))
-            ?: throw IllegalStateException("WDTT Plus вернул повреждённое обновление профиля.")
+            ?: throw IllegalStateException("PanksVPN вернул повреждённое обновление профиля.")
     }
 
     internal fun parseExchangeResult(body: String): RemoteProfileExchange {
         val root = parseRoot(body)
         require(root.optInt("version", 0) == 1) {
-            "WDTT Plus не подтвердил обновление данных профиля."
+            "PanksVPN не подтвердил обновление данных профиля."
         }
         val source = root.optJSONObject("exchange")
-            ?: throw IllegalStateException("WDTT Plus вернул неполный ответ.")
+            ?: throw IllegalStateException("PanksVPN вернул неполный ответ.")
         return RemoteDocumentGateway.parseProfileExchange(source)
     }
 
     private fun parseRoot(body: String): JSONObject {
-        require(body.length <= MAX_RESPONSE_CHARS) { "Ответ WDTT Plus слишком большой." }
+        require(body.length <= MAX_RESPONSE_CHARS) { "Ответ PanksVPN слишком большой." }
         return runCatching { JSONObject(body) }
-            .getOrElse { throw IllegalStateException("WDTT Plus вернул неполные данные.") }
+            .getOrElse { throw IllegalStateException("PanksVPN вернул неполные данные.") }
     }
 
     private fun safeServiceUrl(value: String): Boolean {

@@ -48,7 +48,7 @@ plugins {
 
 val appVersionName = "20"
 val appVersionCode = 20
-val releaseApkBaseName = "WDTT-Plus"
+val releaseApkBaseName = "PanksVPN"
 
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
@@ -102,7 +102,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.wdtt.plus"
+        applicationId = "com.panks.vpn"
         minSdk = 28
         targetSdk = 35
         versionCode = 20
@@ -111,7 +111,7 @@ android {
         buildConfigField("boolean", "TRANSPORT_DIAGNOSTICS", transportDiagnostics.toString())
         buildConfigField("String", "WDTT_PLUS_DOMAIN", buildConfigString(wdttPlusDomain))
         manifestPlaceholders["wdttPlusDomain"] = wdttPlusDomain
-        manifestPlaceholders["appLabel"] = "WDTT Plus"
+        manifestPlaceholders["appLabel"] = "PanksVPN"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -148,9 +148,8 @@ android {
 
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".preview"
-            versionNameSuffix = "-preview"
-            manifestPlaceholders["appLabel"] = "WDTT Plus Preview"
+            // Сборки GitHub Actions — основной вариант PanksVPN.
+            manifestPlaceholders["appLabel"] = "PanksVPN"
             buildConfigField("boolean", "REMOTE_ACTION_PREVIEW", remoteActionPreview.toString())
         }
         getByName("release") {
@@ -171,7 +170,7 @@ android {
                 versionNameSuffix = "-preview-ui2"
             }
             manifestPlaceholders["appLabel"] =
-                if (localReleaseLike) "WDTT Plus" else "WDTT Plus Preview"
+                if (localReleaseLike) "PanksVPN" else "PanksVPN Preview"
             buildConfigField("boolean", "REMOTE_ACTION_PREVIEW", (!localReleaseLike).toString())
             signingConfig = signingConfigs.getByName("release")
         }

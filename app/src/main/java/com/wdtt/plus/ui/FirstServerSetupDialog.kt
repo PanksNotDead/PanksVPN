@@ -157,7 +157,8 @@ internal fun FirstServerSetupDialog(
     var error by remember { mutableStateOf("") }
     var customDns by remember { mutableStateOf(initial.dns1 != "1.1.1.1" || initial.dns2 != "1.0.0.1") }
     var customPorts by remember { mutableStateOf(initial.dtlsPort != "56000" || initial.wgPort != "56001" || initial.localPort != "9000") }
-    var useBot by remember { mutableStateOf(initial.adminId.isNotBlank() || initial.botToken.isNotBlank()) }
+    // Telegram-бот удалён: на сервер больше не передаются его ID и токен.
+    val useBot = false
     val scope = rememberCoroutineScope()
     val shown = draft.copy(
         dns1 = if (customDns && kind != ServerSetupKind.STANDALONE) draft.dns1 else "1.1.1.1", dns2 = if (customDns && kind != ServerSetupKind.STANDALONE) draft.dns2 else "1.0.0.1",
@@ -342,21 +343,13 @@ internal fun FirstServerSetupDialog(
                         SetupTextField(draft.localPort, { draft = draft.copy(localPort = it.filter(Char::isDigit).take(5)) }, "Локальный порт в приложении", true)
                     }
                 }
-                AppSectionCard {
-                    SetupChoice("Telegram-бот · необязательно", listOf(if (fresh) "Пропустить" else "Не менять", "Настроить"), if (useBot) 1 else 0) { useBot = it == 1 }
-                    Text("Управление через приложение работает без бота.", style = MaterialTheme.typography.bodySmall)
-                    if (useBot) {
-                        SetupTextField(draft.adminId, { draft = draft.copy(adminId = it.trim()) }, "Telegram ID администратора", numeric = true)
-                        SetupSecretField(draft.botToken, { draft = draft.copy(botToken = it.trim()) }, "Токен бота")
-                    }
-                }
                 }
             }
             else -> {
                 AppSectionCard {
                     Text(if (fresh) "Первая установка" else if (kind == ServerSetupKind.STANDALONE) "Подключение к готовому серверу" else "Проверка существующей установки", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(shown.host, fontWeight = FontWeight.SemiBold)
-                    Text("SSH: ${shown.user.ifBlank { "root" }} · порт ${shown.sshPort.ifBlank { "22" }}\nWDTT: ${shown.dtlsPort}\nWireGuard: ${shown.wgPort}\nDNS: ${shown.dns1}${if (shown.dns2.isBlank()) "" else ", ${shown.dns2}"}\nTelegram-бот: ${if (shown.adminId.isNotBlank()) "настроен" else if (fresh) "пропущен" else "без изменений"}")
+                    Text("SSH: ${shown.user.ifBlank { "root" }} · порт ${shown.sshPort.ifBlank { "22" }}\nWDTT: ${shown.dtlsPort}\nWireGuard: ${shown.wgPort}\nDNS: ${shown.dns1}${if (shown.dns2.isBlank()) "" else ", ${shown.dns2}"}")
                 }
                 if (!fresh && kind != ServerSetupKind.STANDALONE && kind != ServerSetupKind.RECOVERY) {
                     AppSectionCard {
@@ -439,7 +432,6 @@ internal fun FirstServerSetupResultDialog(draft: ServerSetupDraft, tunnelPrepare
     val report = buildString {
         append("Сервер WDTT\nАдрес: ${draft.host}\nSSH: ${draft.user.ifBlank { "root" }} · ${draft.sshPort}\n")
         if (draft.sshPassword.isNotBlank()) append("Пароль SSH/sudo: ${draft.sshPassword}\n")
-        if (draft.adminId.isNotBlank()) append("Telegram ID администратора: ${draft.adminId}\nТокен бота: ${draft.botToken}\n")
         append("Пароль администратора WDTT: ${draft.mainPassword}\nWDTT: ${draft.dtlsPort}\nWireGuard: ${draft.wgPort}\nЛокальный порт: ${draft.localPort}\nDNS: ${draft.dns1}, ${draft.dns2}")
     }
     SettingsDialogLayout(title = "Сервер установлен", secure = true, onDismiss = onFinish, footer = {

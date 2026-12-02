@@ -321,7 +321,7 @@ fun createSshSession(
             isSshConnectivityFailure(directMessage)
         ) {
             throw IllegalStateException(
-                "$friendlyMessage WDTT Plus не перенаправляет собственный SSH-сокет в активный VPN, " +
+                "$friendlyMessage PanksVPN не перенаправляет собственный SSH-сокет в активный VPN, " +
                     "поскольку это создаёт сетевую петлю.",
                 error,
             )

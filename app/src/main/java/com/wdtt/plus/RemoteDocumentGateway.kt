@@ -212,7 +212,7 @@ object RemoteDocumentGateway {
             } catch (error: Exception) {
                 if (error is IllegalStateException) throw error
                 throw IllegalStateException(
-                    "Не удалось связаться с WDTT Plus. Проверьте интернет и попробуйте ещё раз."
+                    "Не удалось связаться с PanksVPN. Проверьте интернет и попробуйте ещё раз."
                 )
             }
         }
@@ -247,17 +247,17 @@ object RemoteDocumentGateway {
     }
 
     internal fun parse(body: String): RemoteDocumentDelivery {
-        require(body.length <= MAX_RESPONSE_CHARS) { "Ответ WDTT Plus слишком большой." }
+        require(body.length <= MAX_RESPONSE_CHARS) { "Ответ PanksVPN слишком большой." }
         val root = runCatching { JSONObject(body) }
-            .getOrElse { throw IllegalStateException("WDTT Plus вернул неполные данные.") }
+            .getOrElse { throw IllegalStateException("PanksVPN вернул неполные данные.") }
         if (root.optInt("version", 0) != 1) {
-            throw IllegalStateException("Для этой ссылки нужна более новая версия WDTT Plus.")
+            throw IllegalStateException("Для этой ссылки нужна более новая версия PanksVPN.")
         }
         val kind = when (root.optString("type").trim()) {
             "base" -> RemoteDocumentKind.BASE
             "update" -> RemoteDocumentKind.UPDATE
             "attachment" -> RemoteDocumentKind.ATTACHMENT
-            else -> throw IllegalStateException("WDTT Plus вернул неподдерживаемый тип данных.")
+            else -> throw IllegalStateException("PanksVPN вернул неподдерживаемый тип данных.")
         }
         val document = root.optString("document").trim()
         val documentParts = document
@@ -270,7 +270,7 @@ object RemoteDocumentGateway {
                 )
             }
         if (kind != RemoteDocumentKind.ATTACHMENT && documentParts == null) {
-            throw IllegalStateException("WDTT Plus вернул неполные данные подключения.")
+            throw IllegalStateException("PanksVPN вернул неполные данные подключения.")
         }
         val binding = root.optString("binding").trim().takeIf(::opaqueValue).orEmpty()
         val action = root.optJSONObject("continuation")
@@ -332,7 +332,7 @@ object RemoteDocumentGateway {
                     accessBinding != binding
                 ) {
                     throw IllegalStateException(
-                        "WDTT Plus вернул неполное разрешение для выбранного профиля."
+                        "PanksVPN вернул неполное разрешение для выбранного профиля."
                     )
                 }
             }

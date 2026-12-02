@@ -169,10 +169,12 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-private const val ReleasesUrl = "https://github.com/PanksNotDead/WDTT-Plus/releases"
-private const val IssuesUrl = "https://github.com/PanksNotDead/WDTT-Plus/issues/new/choose"
-private const val DeveloperProfileUrl = "https://github.com/Ivan4537"
-private const val RepositoryUrl = "https://github.com/PanksNotDead/WDTT-Plus"
+private const val ReleasesUrl = "https://github.com/PanksNotDead/PanksVPN/releases"
+private const val IssuesUrl = "https://github.com/PanksNotDead/PanksVPN/issues/new/choose"
+private const val DeveloperProfileUrl = "https://github.com/PanksNotDead"
+private const val RepositoryUrl = "https://github.com/PanksNotDead/PanksVPN"
+// PanksVPN основан на WDTT Plus (GPL-3.0): ссылка на исходный проект обязательна.
+private const val OriginalProjectUrl = "https://github.com/Ivan4537/WDTT-Plus"
 private const val ChangelogUrl = "$RepositoryUrl/blob/main/CHANGELOG.md"
 private const val ProjectDonateFallbackUrl = "https://yoomoney.ru/to/410012216336438"
 private const val OriginalDonateUrl = "https://yoomoney.ru/to/4100119505530465/"
@@ -322,7 +324,7 @@ fun InfoTab(
                 Toast.makeText(context, updateDownloadStatus, Toast.LENGTH_LONG).show()
             }
         } else if (apkFile != null) {
-            updateDownloadStatus = "Разрешение на установку из WDTT Plus не выдано."
+            updateDownloadStatus = "Разрешение на установку из PanksVPN не выдано."
             Toast.makeText(context, updateDownloadStatus, Toast.LENGTH_LONG).show()
         }
     }
@@ -358,7 +360,7 @@ fun InfoTab(
     fun requestDownloadedUpdateInstall(apkFile: File) {
         pendingUpdateApkPath = apkFile.absolutePath
         if (!canRequestApkInstall(context)) {
-            updateDownloadStatus = "Разрешите установку из WDTT Plus в настройках Android."
+            updateDownloadStatus = "Разрешите установку из PanksVPN в настройках Android."
             updateInstallPermissionLauncher.launch(
                 Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -841,7 +843,7 @@ fun InfoTab(
 
         ExpandableSectionCard(
             title = "О проекте",
-            itemCount = "4 ссылки",
+            itemCount = "5 ссылок",
             expanded = projectExpanded,
             modifier = Modifier.onGloballyPositioned { projectSectionY = it.positionInParent().y },
             onToggle = {
@@ -864,8 +866,8 @@ fun InfoTab(
             }
         ) {
 			ProjectLinkRow(
-				title = "Разработка модификации",
-				subtitle = "GitHub профиль Ivan4537",
+				title = "Разработчик PanksVPN",
+				subtitle = "GitHub профиль PanksNotDead",
 				onClick = { openUrlInBrowser(context, DeveloperProfileUrl) },
 				icon = {
 					Icon(
@@ -878,7 +880,7 @@ fun InfoTab(
 			)
 
 			ProjectLinkRow(
-				title = "Репозиторий WDTT Plus",
+				title = "Репозиторий PanksVPN",
 				subtitle = "Исходники и релизы приложения",
 				onClick = { openUrlInBrowser(context, RepositoryUrl) },
 				icon = {
@@ -907,11 +909,25 @@ fun InfoTab(
 
             ProjectLinkRow(
                 title = "История изменений",
-                subtitle = "Что менялось в версиях WDTT Plus",
+                subtitle = "Что менялось в версиях PanksVPN",
                 onClick = { openUrlInBrowser(context, ChangelogUrl) },
                 icon = {
                     Icon(
                         imageVector = Icons.Default.Update,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            )
+
+            ProjectLinkRow(
+                title = "Основано на WDTT Plus",
+                subtitle = "Исходный проект Ivan4537 · GPL-3.0",
+                onClick = { openUrlInBrowser(context, OriginalProjectUrl) },
+                icon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_github),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
@@ -1247,8 +1263,7 @@ private fun AdditionalActionsDialog(
                         ExternalSupportBlock(
                             title = "WDTT Plus",
                             body = (
-                                "Поддержка помогает развивать приложение, серверную "
-                                    + "часть и Telegram-бота."
+                                "Поддержать автора WDTT Plus, на котором основан PanksVPN."
                                 ),
                             buttonText = "ЮMoney",
                             onClick = onProjectFallbackClick,
@@ -1821,7 +1836,7 @@ private fun InfoHeroCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     HeroMetaPill(
-                        text = "WDTT Plus",
+                        text = "PanksVPN",
                         containerColor = glassColor,
                         borderColor = glassBorder,
                         modifier = Modifier.weight(1f)
@@ -1837,7 +1852,7 @@ private fun InfoHeroCard(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "WDTT Plus",
+                        text = "PanksVPN",
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Black,
                             fontSize = 30.sp,

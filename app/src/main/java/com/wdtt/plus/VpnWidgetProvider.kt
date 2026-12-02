@@ -106,7 +106,7 @@ class VpnWidgetProvider : AppWidgetProvider() {
                     TunnelToggleAction.REQUEST_VPN_PERMISSION -> {
                         Toast.makeText(
                             context,
-                            "Откройте WDTT Plus и выдайте VPN-разрешение",
+                            "Откройте PanksVPN и выдайте VPN-разрешение",
                             Toast.LENGTH_LONG
                         ).show()
                         openMainActivity(context)
@@ -117,7 +117,7 @@ class VpnWidgetProvider : AppWidgetProvider() {
                             if (startIntent == null) {
                                 Toast.makeText(
                                     context,
-                                    "Заполните настройки подключения в WDTT Plus",
+                                    "Заполните настройки подключения в PanksVPN",
                                     Toast.LENGTH_LONG
                                 ).show()
                                 openMainActivity(context)

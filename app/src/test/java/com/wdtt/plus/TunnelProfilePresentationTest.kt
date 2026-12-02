@@ -74,8 +74,9 @@ class TunnelProfilePresentationTest {
 
     @Test
     fun `empty profiles use role specific default method`() {
+        // PanksVPN: пустой профиль всегда ждёт ссылку WDTT, независимо от роли.
         assertEquals("link", resolveConnectionInputMethod("", false, false, true))
-        assertEquals("manual", resolveConnectionInputMethod("", false, false, false))
+        assertEquals("link", resolveConnectionInputMethod("", false, false, false))
         assertEquals("manual", resolveConnectionInputMethod("", false, true, true))
         assertEquals("link", resolveConnectionInputMethod("link", false, true, false))
     }

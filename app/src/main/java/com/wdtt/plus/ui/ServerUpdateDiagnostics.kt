@@ -48,7 +48,7 @@ internal fun buildServerUpdateDiagnosticReport(
     }
     fun flag(value: Boolean) = if (value) "yes" else "no"
     return buildString {
-        appendLine("WDTT Plus — диагностика обновления сервера")
+        appendLine("PanksVPN — диагностика обновления сервера")
         appendLine("Создано: $generatedAt")
         appendLine("Версия приложения: $appVersion")
         appendLine("Данные: только результат последней проверки, без адреса сервера и секретов")
