@@ -142,6 +142,8 @@ import com.wdtt.plus.DEFAULT_HTTP_CONNECT_PORT
 import com.wdtt.plus.SOCKS5_LOOPBACK_HOST
 import com.wdtt.plus.ManlCaptchaWebViewManager
 import com.wdtt.plus.MainActivity
+import com.wdtt.plus.vk.VkCallLoginActivity
+import com.wdtt.plus.vk.VkCallSessionStore
 import com.wdtt.plus.vk.VkServerAuthStore
 import com.wdtt.plus.vk.VkServerLoginActivity
 import com.wdtt.plus.LocalContinuationCancelledException
@@ -992,6 +994,23 @@ fun SettingsTabContent(
             TunnelManager.clearConnectionIssue(ConnectionIssueKind.VK_AUTH)
             if (!TunnelManager.running.value) checkAccessAndStart()
         }
+    }
+
+    // Вход в VK для звонков: VK запретил анонимный вход, поэтому приложение
+    // входит в звонок от аккаунта пользователя.
+    var vkCallLoggedIn by remember { mutableStateOf(VkCallSessionStore(context).isLoggedIn()) }
+    val vkCallLoginLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        vkCallLoggedIn = VkCallSessionStore(context).isLoggedIn()
+        if (result.resultCode == android.app.Activity.RESULT_OK && vkCallLoggedIn) {
+            TunnelManager.clearConnectionIssue(ConnectionIssueKind.VK_CALL_LOGIN)
+            if (!TunnelManager.running.value) checkAccessAndStart()
+        }
+    }
+
+    fun openVkCallLogin() {
+        vkCallLoginLauncher.launch(VkCallLoginActivity.intent(context))
     }
 
     fun openVkServerLogin(chooseAccount: Boolean) {
@@ -2087,6 +2106,40 @@ fun SettingsTabContent(
             }
         }
 
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Аккаунт VK для звонков",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (vkCallLoggedIn) "Вход выполнен — звонок открывается от аккаунта"
+                        else "Не выполнен — без него VK не пускает в звонок",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (vkCallLoggedIn) {
+                    TextButton(onClick = {
+                        VkCallSessionStore(context).clear()
+                        vkCallLoggedIn = false
+                        Toast.makeText(context, "Вход в VK для звонков удалён", Toast.LENGTH_SHORT).show()
+                    }) { Text("Выйти") }
+                } else {
+                    OutlinedButton(onClick = { openVkCallLogin() }) { Text("Войти в VK") }
+                }
+            }
+        }
+
         standaloneConnectionIssue?.let { issue ->
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -2117,6 +2170,14 @@ fun SettingsTabContent(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (issue.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (issue.kind == ConnectionIssueKind.VK_CALL_LOGIN) {
+                        OutlinedButton(
+                            onClick = { openVkCallLogin() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Войти в VK")
+                        }
+                    }
                     if (issue.kind == ConnectionIssueKind.VK_AUTH) {
                         val vkSession = remember(issue) { VkServerAuthStore(context).session() }
                         if (vkSession != null) {
