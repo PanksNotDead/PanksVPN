@@ -35,7 +35,7 @@ class TunnelProfilePresentationTest {
             ),
             issues.map { it.target },
         )
-        assertTrue(issues[1].message.contains("хотя бы один ВК-хеш"))
+        assertTrue(issues[1].message.contains("хеш звонка создастся сам"))
     }
 
     @Test
