@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
+import com.wdtt.plus.vk.VkCallSessionStore
 import com.wdtt.plus.vk.VkServerAuthFailure
 import com.wdtt.plus.vk.VkServerAuthNetwork
 import com.wdtt.plus.vk.VkServerAuthProtocol
@@ -352,6 +353,8 @@ enum class ConnectionIssueKind {
     PROXY_PORT_IN_USE,
     /** Сервер требует вход через VK; UI показывает кнопку «Войти через VK». */
     VK_AUTH,
+    /** VK запретил анонимный вход в звонки; UI показывает «Войти в VK». */
+    VK_CALL_LOGIN,
 }
 
 @Stable
@@ -2129,6 +2132,7 @@ object TunnelManager {
                         socksUsername = if (params.socksAuthEnabled) params.socksUsername else "",
                         socksPassword = if (params.socksAuthEnabled) params.socksPassword else "",
                         vkAuthToken = VkServerAuthNetwork.tokenForConnection(appContext, params.peer),
+                        vkCallCookie = VkCallSessionStore(appContext).header(),
                     )
                 )
                 synchronized(processInputLock) {
@@ -2504,6 +2508,25 @@ object TunnelManager {
                             lineTrim.contains("unreachable", true) ||
                             lineTrim.contains("FATAL_AUTH", true)
                         )
+
+                    if (lineTrim.contains(VkCallSessionStore.LOGIN_REQUIRED_MARKER) &&
+                        connectionIssue.value?.kind != ConnectionIssueKind.VK_CALL_LOGIN
+                    ) {
+                        // Без входа в VK звонок недоступен: анонимный вход VK отключил,
+                        // а сохранённая сессия (если была) устарела.
+                        val expired = lineTrim.contains("устарел", true)
+                        if (expired) lastContext?.let { VkCallSessionStore(it).clear() }
+                        setConnectionIssue(
+                            if (expired) "Вход в VK для звонков устарел" else "Нужен вход в VK",
+                            "VK больше не пускает в звонки анонимно. Нажмите «Войти в VK» — приложение будет входить в звонок от вашего аккаунта. Лучше использовать отдельный аккаунт VK.",
+                            kind = ConnectionIssueKind.VK_CALL_LOGIN,
+                        )
+                        handleCriticalError(
+                            "\uD83D\uDD12 Нужен вход в VK для звонков. Воркеры остановлены.",
+                            TunnelStopReason.CriticalError,
+                        )
+                        return@forEachLine
+                    }
 
                     if (lineTrim.contains("FATAL_AUTH")) {
                         val isWrapHandshakeTimeout = lineTrim.contains("DTLS timeout", true) ||
