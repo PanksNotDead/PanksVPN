@@ -203,6 +203,9 @@
         <service android:name="com.wdtt.plus.vk.NativeVkBrokerService" android:exported="false" />
         <!-- Вход через VK для авторизации на сервере WDTT: основной процесс, чтобы
              зашифрованный токен сразу был виден TunnelManager. -->
+        <activity android:name="com.wdtt.plus.vk.VkCallLoginActivity"
+            android:exported="false" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
         <activity android:name="com.wdtt.plus.vk.VkServerLoginActivity"
             android:exported="false" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
