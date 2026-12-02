@@ -35,6 +35,7 @@ type nativeStartupSecrets struct {
 	CustomVKClientSecret string `json:"custom_vk_client_secret"`
 	SocksUsername        string `json:"socks_username,omitempty"`
 	SocksPassword        string `json:"socks_password,omitempty"`
+	VKAuthToken          string `json:"vk_auth_token,omitempty"`
 }
 
 type nativeStartupConfigResult struct {
@@ -491,6 +492,7 @@ func main() {
 			startupSecrets = result.secrets
 			*vkHash = startupSecrets.VKHashes
 			*connPassword = startupSecrets.ConnectionPassword
+			setVKAuthToken(startupSecrets.VKAuthToken)
 		case <-time.After(10 * time.Second):
 			log.Fatal("[КЛИЕНТ] Конфигурация запуска из stdin не получена")
 		case <-ctx.Done():
