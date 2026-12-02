@@ -1,8 +1,7 @@
-name: Android APK
+name: PanksVPN APK
 
-# Собирает APK WDTT Plus (preview-вариант com.wdtt.plus.preview) прямо из
-# исходников этого репозитория: нативный Go-клиент, серверный бинарник для
-# деплоя и само приложение. При пуше тега vN дополнительно создаёт GitHub
+# Собирает APK PanksVPN (com.panks.vpn) прямо из исходников этого репозитория:
+# нативный Go-клиент, серверный бинарник для деплоя и само приложение. При пуше тега vN дополнительно создаёт GitHub
 # Release, из которого встроенное обновление приложения скачивает новые версии.
 #
 # Чтобы обновления ставились поверх установленного APK, подпись должна быть
@@ -77,14 +76,14 @@ jobs:
           mkdir -p out
           for apk in $(find app/build/outputs/apk/debug -name '*.apk'); do
             abi="$(basename "$apk" .apk | sed -e 's/^app-//' -e 's/-debug$//')"
-            cp "$apk" "out/WDTT-Plus-v${version}-${abi}-preview.apk"
+            cp "$apk" "out/PanksVPN-v${version}-${abi}.apk"
           done
           ls -la out
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: WDTT-Plus-apk
+          name: PanksVPN-apk
           path: out/*.apk
           if-no-files-found: error
 
