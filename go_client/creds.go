@@ -454,7 +454,7 @@ func fetchVkCredsSerialized(ctx context.Context, link string, streamID int) (fet
 		globalLastVkFetchTime = time.Now()
 	}()
 
-	return fetchVkCreds(ctx, link, streamID)
+	return fetchVkCredsWithAccount(ctx, link, streamID)
 }
 
 // ─── Main credential fetcher (rotates through stable credential sets) ───
