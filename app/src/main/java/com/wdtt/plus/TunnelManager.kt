@@ -18,6 +18,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
+import com.wdtt.plus.vk.VkServerAuthFailure
+import com.wdtt.plus.vk.VkServerAuthNetwork
+import com.wdtt.plus.vk.VkServerAuthProtocol
+import com.wdtt.plus.vk.VkServerAuthStore
 import java.net.InetAddress
 import java.text.SimpleDateFormat
 import java.security.MessageDigest
@@ -346,6 +350,8 @@ enum class ConnectionIssueKind {
     GENERAL,
     ACCESS,
     PROXY_PORT_IN_USE,
+    /** Сервер требует вход через VK; UI показывает кнопку «Войти через VK». */
+    VK_AUTH,
 }
 
 @Stable
@@ -2122,6 +2128,7 @@ object TunnelManager {
                         customVkClientSecret = if (params.customVkCredentialsEnabled) params.customVkClientSecret else "",
                         socksUsername = if (params.socksAuthEnabled) params.socksUsername else "",
                         socksPassword = if (params.socksAuthEnabled) params.socksPassword else "",
+                        vkAuthToken = VkServerAuthNetwork.tokenForConnection(appContext, params.peer),
                     )
                 )
                 synchronized(processInputLock) {
@@ -2518,6 +2525,44 @@ object TunnelManager {
                                     50
                                 )
                             }
+                            return@forEachLine
+                        }
+
+                        VkServerAuthProtocol.parseSignal(lineTrim)?.let { signal ->
+                            var alreadyLoggedIn = false
+                            lastContext?.let { context ->
+                                val vkStore = VkServerAuthStore(context)
+                                signal.app?.let { app ->
+                                    vkStore.rememberServer(currentParams?.peer, app)
+                                }
+                                if (signal.failure == VkServerAuthFailure.INVALID) {
+                                    vkStore.clearToken(signal.appId)
+                                }
+                                // Первый запуск к серверу идёт без токена: сервер ещё не
+                                // сообщил свой app_id. Если вход в это VK-приложение уже
+                                // есть, достаточно подключиться снова.
+                                alreadyLoggedIn = signal.failure == VkServerAuthFailure.REQUIRED &&
+                                    signal.appId != null &&
+                                    vkStore.session(signal.appId)?.isValid() == true
+                            }
+                            val title = VkServerAuthProtocol.issueTitle(signal.failure)
+                            setConnectionIssue(
+                                title,
+                                if (alreadyLoggedIn) {
+                                    "Вход через VK для этого сервера уже выполнен. Нажмите «Подключить» ещё раз."
+                                } else {
+                                    VkServerAuthProtocol.issueAction(signal.failure)
+                                },
+                                kind = if (!alreadyLoggedIn && VkServerAuthProtocol.canLogin(signal.failure)) {
+                                    ConnectionIssueKind.VK_AUTH
+                                } else {
+                                    ConnectionIssueKind.GENERAL
+                                },
+                            )
+                            handleCriticalError(
+                                "\uD83D\uDD12 $title. Воркеры остановлены.",
+                                TunnelStopReason.CriticalError,
+                            )
                             return@forEachLine
                         }
 
