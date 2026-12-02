@@ -169,10 +169,10 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-private const val ReleasesUrl = "https://github.com/Ivan4537/WDTT-Plus/releases"
-private const val IssuesUrl = "https://github.com/Ivan4537/WDTT-Plus/issues/new/choose"
+private const val ReleasesUrl = "https://github.com/PanksNotDead/WDTT-Plus/releases"
+private const val IssuesUrl = "https://github.com/PanksNotDead/WDTT-Plus/issues/new/choose"
 private const val DeveloperProfileUrl = "https://github.com/Ivan4537"
-private const val RepositoryUrl = "https://github.com/Ivan4537/WDTT-Plus"
+private const val RepositoryUrl = "https://github.com/PanksNotDead/WDTT-Plus"
 private const val ChangelogUrl = "$RepositoryUrl/blob/main/CHANGELOG.md"
 private const val ProjectDonateFallbackUrl = "https://yoomoney.ru/to/410012216336438"
 private const val OriginalDonateUrl = "https://yoomoney.ru/to/4100119505530465/"

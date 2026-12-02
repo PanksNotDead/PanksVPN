@@ -82,6 +82,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -103,6 +104,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.wdtt.plus.vk.VkServerAuthProtocol
+import com.wdtt.plus.vk.VkServerAuthStore
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -149,7 +153,16 @@ private enum class ClientWizardStep {
 
 private enum class ClientDetailsStep { Overview, Device, History, Edit }
 
-private enum class ServerToolsStep { Overview, Owner, Network, Maintenance }
+private enum class ServerToolsStep { Overview, Owner, Network, VkAuth, Maintenance }
+
+private class VkAuthForm(
+    val enabled: Boolean,
+    val appId: Long,
+    val legacyFlow: Boolean,
+    val redirectUri: String,
+    val serviceToken: String,
+    val ownerIds: String,
+)
 
 private enum class ClientActionCategory { Connection, Client, Access }
 
@@ -1320,6 +1333,20 @@ fun ServerClientsSection(
                         ServerAdminClient.updateSettings(target, dns, limit, ports, publicHost)
                     }
                 },
+                onSaveVkAuth = { form ->
+                    showServerTools = false
+                    runDirect("Сохраняю VK-авторизацию сервера...") {
+                        ServerAdminClient.setVkAuth(
+                            target,
+                            enabled = form.enabled,
+                            appId = form.appId,
+                            legacyFlow = form.legacyFlow,
+                            redirectUri = form.redirectUri,
+                            serviceToken = form.serviceToken,
+                            ownerIds = form.ownerIds,
+                        )
+                    }
+                },
                 onRefreshIp = {
                     runDirect("Определяю публичный IP сервера...") { ServerAdminClient.refreshPublicHost(target) }
                 },
@@ -2006,6 +2033,7 @@ private fun ServerToolsDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
     onSaveNetwork: (String, Int, String, String) -> Unit,
+    onSaveVkAuth: (VkAuthForm) -> Unit,
     onRefreshIp: () -> Unit,
     onCleanupExpired: () -> Unit,
     onCleanupOrphans: () -> Unit,
@@ -2019,6 +2047,27 @@ private fun ServerToolsDialog(
     var publicHost by rememberSaveable(state.publicHost) { mutableStateOf(state.publicHost) }
     val limit = limitText.toIntOrNull()
     val networkValid = dns.isNotBlank() && limit != null && limit in 1..500 && ports.isPortsSpec()
+    val context = LocalContext.current
+    var vkEnabled by rememberSaveable(state.vkAuth.enabled) { mutableStateOf(state.vkAuth.enabled) }
+    var vkAppIdText by rememberSaveable(state.vkAuth.appId) {
+        mutableStateOf(state.vkAuth.appId.takeIf { it > 0 }?.toString().orEmpty())
+    }
+    var vkServiceToken by rememberSaveable { mutableStateOf("") }
+    var vkLegacy by rememberSaveable(state.vkAuth.flow) { mutableStateOf(state.vkAuth.flow == "legacy") }
+    var vkRedirect by rememberSaveable(state.vkAuth.redirectUri) { mutableStateOf(state.vkAuth.redirectUri) }
+    val vkRedirectValid = vkRedirect.isBlank() || VkServerAuthProtocol.validRedirectUri(vkRedirect.trim())
+    var vkOwnerIds by rememberSaveable(state.vkAuth.ownerVkIds) {
+        mutableStateOf(state.vkAuth.ownerVkIds.joinToString(", "))
+    }
+    val vkAppId = VkServerAuthProtocol.parseAppId(vkAppIdText)
+    val vkOwnerList = vkOwnerIds.split(',', ';', ' ', '\n').map { it.trim().removePrefix("id") }
+        .filter { it.isNotEmpty() }
+    val vkOwnersValid = vkOwnerList.all { id -> id.toLongOrNull()?.let { it > 0 } == true } &&
+        (!vkEnabled || vkOwnerList.isNotEmpty())
+    val vkValid = vkRedirectValid && vkOwnersValid && (!vkEnabled || (
+        vkAppId != null &&
+            (!vkLegacy || vkServiceToken.isNotBlank() || state.vkAuth.hasServiceToken)
+        ))
 
     BoundedAlertDialog(
         scrollableText = false,
@@ -2149,6 +2198,102 @@ private fun ServerToolsDialog(
                                         )
                                     }
                                 }
+                                ServerToolsStep.VkAuth -> {
+                                    Text("Вход через VK", fontWeight = FontWeight.Bold)
+                                    if (!state.vkAuth.supported) {
+                                        Text(
+                                            "Установленная версия сервера не поддерживает VK-авторизацию. Обновите сервер во вкладке «Деплой».",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    Text(
+                                        "Режим «пароль + VK»: кроме пароля доступа сервер проверяет, что VK-вход выполнен через ваше VK-приложение. Главный пароль работает только с VK ID владельца. Сессия туннеля привязывается к VK ID подписанным билетом.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Требовать вход через VK", modifier = Modifier.weight(1f))
+                                        Switch(checked = vkEnabled, onCheckedChange = { vkEnabled = it }, enabled = !busy)
+                                    }
+                                    OutlinedTextField(
+                                        value = vkAppIdText,
+                                        onValueChange = { vkAppIdText = it.filter(Char::isDigit).take(12) },
+                                        label = { Text("ID VK-приложения") },
+                                        supportingText = { Text("id.vk.com → ваше приложение → ID приложения") },
+                                        singleLine = true,
+                                        isError = vkEnabled && vkAppId == null,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Старый способ входа")
+                                            Text(
+                                                if (vkLegacy) "Implicit OAuth + сервисный ключ (secure.checkToken)"
+                                                else "VK ID OAuth 2.1 + PKCE, ключ не нужен",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(checked = vkLegacy, onCheckedChange = { vkLegacy = it }, enabled = !busy)
+                                    }
+                                    if (!vkLegacy) OutlinedTextField(
+                                        value = vkRedirect,
+                                        onValueChange = { vkRedirect = it.trim().take(256) },
+                                        label = { Text("Адрес возврата (необязательно)") },
+                                        supportingText = {
+                                            Text("Пусто — vk${vkAppId ?: "<ID>"}://vk.ru/blank.html. Должен совпадать с доверенным адресом в настройках VK ID")
+                                        },
+                                        singleLine = true,
+                                        isError = !vkRedirectValid,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (vkLegacy) OutlinedTextField(
+                                        value = vkServiceToken,
+                                        onValueChange = { vkServiceToken = it.trim().take(512) },
+                                        label = { Text("Сервисный ключ доступа") },
+                                        supportingText = {
+                                            Text(
+                                                if (state.vkAuth.hasServiceToken) "Ключ сохранён на сервере. Оставьте поле пустым, чтобы не менять его"
+                                                else "Ключ хранится только на сервере и не возвращается в приложение"
+                                            )
+                                        },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        isError = vkEnabled && vkLegacy && vkServiceToken.isBlank() && !state.vkAuth.hasServiceToken,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = vkOwnerIds,
+                                        onValueChange = { vkOwnerIds = it.take(200) },
+                                        label = { Text("VK ID владельца") },
+                                        supportingText = { Text("Числовой ID, несколько — через запятую") },
+                                        isError = !vkOwnersValid,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    val ownSession = remember(state.vkAuth.appId) {
+                                        VkServerAuthStore(context).let { store ->
+                                            store.session(state.vkAuth.appId.takeIf { it > 0 } ?: store.appId())
+                                        }
+                                    }
+                                    if (ownSession != null && ownSession.userId.toString() !in vkOwnerList) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                vkOwnerIds = (vkOwnerList + ownSession.userId.toString()).joinToString(", ")
+                                            },
+                                            enabled = !busy,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text("Добавить мой VK ID (id${ownSession.userId})") }
+                                    }
+                                    if (state.vkAuth.denials > 0) {
+                                        InfoLine("Отказов VK-проверки с запуска", state.vkAuth.denials.toString())
+                                    }
+                                    Text(
+                                        "Перед включением войдите через VK с этого устройства (после первого отказа сервера на вкладке «Туннель» появится кнопка) и добавьте свой VK ID, иначе главный пароль перестанет пускать и вас.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 ServerToolsStep.Maintenance -> {
                                     Text("Обслуживание", fontWeight = FontWeight.Bold)
                                     if (state.expiredCount > 0) {
@@ -2190,6 +2335,7 @@ private fun ServerToolsDialog(
 	                                ServerToolsStep.Overview -> "Обзор"
 	                                ServerToolsStep.Owner -> "Владелец"
 	                                ServerToolsStep.Network -> "Настройки"
+	                                ServerToolsStep.VkAuth -> "VK-вход"
 	                                ServerToolsStep.Maintenance -> "Сервис"
 	                            },
 	                            selected = step == page,
@@ -2203,6 +2349,23 @@ private fun ServerToolsDialog(
 	            when (step) {
 	                ServerToolsStep.Network -> {
 	                    Button(onClick = { onSaveNetwork(dns, limit ?: 0, ports, publicHost) }, enabled = !busy && networkValid) { Text("Сохранить") }
+	                }
+	                ServerToolsStep.VkAuth -> {
+	                    Button(
+	                        onClick = {
+	                            onSaveVkAuth(
+	                                VkAuthForm(
+	                                    enabled = vkEnabled,
+	                                    appId = vkAppId ?: 0L,
+	                                    legacyFlow = vkLegacy,
+	                                    redirectUri = if (vkLegacy) "" else vkRedirect.trim(),
+	                                    serviceToken = if (vkLegacy) vkServiceToken else "",
+	                                    ownerIds = vkOwnerList.joinToString(","),
+	                                )
+	                            )
+	                        },
+	                        enabled = !busy && state.vkAuth.supported && vkValid
+	                    ) { Text("Сохранить") }
 	                }
 	                else -> Unit
 	            }

@@ -142,6 +142,8 @@ import com.wdtt.plus.DEFAULT_HTTP_CONNECT_PORT
 import com.wdtt.plus.SOCKS5_LOOPBACK_HOST
 import com.wdtt.plus.ManlCaptchaWebViewManager
 import com.wdtt.plus.MainActivity
+import com.wdtt.plus.vk.VkServerAuthStore
+import com.wdtt.plus.vk.VkServerLoginActivity
 import com.wdtt.plus.LocalContinuationCancelledException
 import com.wdtt.plus.LocalContinuationExtensions
 import com.wdtt.plus.NativeClientStartupSecrets
@@ -979,6 +981,30 @@ fun SettingsTabContent(
                 )
             }
         }
+    }
+
+    // Вход через VK для сервера с режимом «пароль + VK». После успешного входа
+    // подключение запускается заново: новый Go-клиент получит токен при старте.
+    val vkServerLoginLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            TunnelManager.clearConnectionIssue(ConnectionIssueKind.VK_AUTH)
+            if (!TunnelManager.running.value) checkAccessAndStart()
+        }
+    }
+
+    fun openVkServerLogin(chooseAccount: Boolean) {
+        val app = VkServerAuthStore(context).app()
+        if (app == null) {
+            Toast.makeText(
+                context,
+                "Сервер ещё не сообщил ID VK-приложения. Нажмите «Подключить» — при необходимости вход откроется отсюда.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        vkServerLoginLauncher.launch(VkServerLoginActivity.intent(context, app, chooseAccount))
     }
 
     fun openHashesSettings() {
@@ -2091,6 +2117,34 @@ fun SettingsTabContent(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (issue.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (issue.kind == ConnectionIssueKind.VK_AUTH) {
+                        val vkSession = remember(issue) { VkServerAuthStore(context).session() }
+                        if (vkSession != null) {
+                            Text(
+                                text = "Сейчас выполнен вход: id${vkSession.userId}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (issue.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { openVkServerLogin(chooseAccount = vkSession != null) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (vkSession != null) "Войти в другой VK-аккаунт" else "Войти через VK")
+                        }
+                        if (vkSession != null) {
+                            TextButton(
+                                onClick = {
+                                    VkServerAuthStore(context).clearToken()
+                                    TunnelManager.clearConnectionIssue(ConnectionIssueKind.VK_AUTH)
+                                    Toast.makeText(context, "Вход через VK для сервера удалён", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Выйти из VK для сервера")
+                            }
+                        }
+                    }
                 }
             }
         }
