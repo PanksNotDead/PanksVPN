@@ -18,6 +18,7 @@ class NativeClientStartupConfigTest {
             socksUsername = "local-user",
             socksPassword = "local-password",
             vkAuthToken = "vk1.a.server-auth-token",
+            vkCallCookie = "remixsid=call-session; p=login",
         )
 
         val line = nativeClientStartupConfigLine(secrets)
@@ -28,6 +29,7 @@ class NativeClientStartupConfigTest {
         assertFalse(line.contains(secrets.customVkClientSecret))
         assertFalse(line.contains(secrets.socksPassword))
         assertFalse(line.contains(secrets.vkAuthToken))
+        assertFalse(line.contains(secrets.vkCallCookie))
 
         val decoded = String(
             Base64.getUrlDecoder().decode(line.substringAfter("START_CONFIG|")),
@@ -41,5 +43,6 @@ class NativeClientStartupConfigTest {
         assertEquals(secrets.socksUsername, json.getString("socks_username"))
         assertEquals(secrets.socksPassword, json.getString("socks_password"))
         assertEquals(secrets.vkAuthToken, json.getString("vk_auth_token"))
+        assertEquals(secrets.vkCallCookie, json.getString("vk_call_cookie"))
     }
 }
