@@ -2085,15 +2085,28 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		clientConn.SetReadDeadline(time.Time{})
 		firstPacket = buf[:n]
 		firstStr = string(firstPacket)
-	} else if !workerAdmitted {
-		runtimeLease, workerLease, releaseWorker, ok =
-			acquireAccessWorkerSession(identity, clientConn)
-		if !ok {
-			sendWorkerPolicy()
+	} else {
+		// Без GETCONF нет ни VK-токена, ни билета сессии. При включённой
+		// VK-авторизации такие воркеры (старые или изменённые клиенты) не
+		// пускаются только по паролю.
+		dbMutex.Lock()
+		vkRequired := snapshotVKAuthConfigLocked().active()
+		dbMutex.Unlock()
+		if vkRequired {
+			atomic.AddInt64(&vkAuthDenials, 1)
+			_, _ = clientConn.Write([]byte("DENIED:" + vkDenyRequired))
 			return
 		}
-		workerAdmitted = true
-		defer releaseWorker()
+		if !workerAdmitted {
+			runtimeLease, workerLease, releaseWorker, ok =
+				acquireAccessWorkerSession(identity, clientConn)
+			if !ok {
+				sendWorkerPolicy()
+				return
+			}
+			workerAdmitted = true
+			defer releaseWorker()
+		}
 	}
 
 	switch currentAccessIdentityState(identity) {
