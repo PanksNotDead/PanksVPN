@@ -14,6 +14,8 @@ internal data class NativeClientStartupSecrets(
     val socksPassword: String = "",
     /** Пользовательский токен VK-приложения сервера (вход «пароль + VK»). */
     val vkAuthToken: String = "",
+    /** Cookies веб-сессии VK для входа в звонок от аккаунта. */
+    val vkCallCookie: String = "",
 )
 
 internal fun nativeClientStartupConfigLine(secrets: NativeClientStartupSecrets): String {
@@ -25,6 +27,7 @@ internal fun nativeClientStartupConfigLine(secrets: NativeClientStartupSecrets):
         .put("socks_username", secrets.socksUsername)
         .put("socks_password", secrets.socksPassword)
         .put("vk_auth_token", secrets.vkAuthToken)
+        .put("vk_call_cookie", secrets.vkCallCookie)
         .toString()
     val encoded = Base64.getUrlEncoder()
         .withoutPadding()
