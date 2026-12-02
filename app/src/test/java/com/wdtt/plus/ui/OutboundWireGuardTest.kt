@@ -326,7 +326,7 @@ class OutboundWireGuardTest {
         assertTrue("calls.okcdn.ru" in script)
         assertTrue("Получение VK-токенов и решение капчи выполняются на телефоне" in script)
         assertFalse("обязательным узлам VK в зоне .ru" in script)
-        assertTrue("api.telegram.org" in script)
+        assertFalse("Telegram-бот удалён из PanksVPN", "api.telegram.org" in script)
         assertTrue("Бесплатный WARP" in script)
         assertTrue("api.cloudflareclient.com" in script)
         assertTrue("регистрация api.cloudflareclient.com" in script)
