@@ -152,6 +152,19 @@ android {
     }
 
     signingConfigs {
+        // PanksVPN: постоянный ключ из секрета GitHub (путь передаёт workflow).
+        create("panks") {
+            val panksKeystore = System.getenv("PANKS_KEYSTORE_FILE").orEmpty()
+            if (panksKeystore.isNotBlank() && file(panksKeystore).isFile) {
+                storeFile = file(panksKeystore)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         create("release") {
             if (releaseKeystoreFile?.isFile == true) {
                 storeFile = releaseKeystoreFile
@@ -172,6 +185,9 @@ android {
             // они без режима отладки и подписаны постоянным ключом из секрета
             // DEBUG_KEYSTORE_BASE64 (~/.android/debug.keystore).
             isDebuggable = false
+            if (System.getenv("PANKS_KEYSTORE_FILE").orEmpty().let { it.isNotBlank() && file(it).isFile }) {
+                signingConfig = signingConfigs.getByName("panks")
+            }
             buildConfigField("boolean", "REMOTE_ACTION_PREVIEW", remoteActionPreview.toString())
         }
         getByName("release") {
