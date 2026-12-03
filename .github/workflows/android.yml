@@ -61,6 +61,10 @@ jobs:
             echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
             echo "Используется постоянный ключ из секрета DEBUG_KEYSTORE_BASE64"
           else
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::Релиз без постоянного ключа запрещён: добавьте секрет DEBUG_KEYSTORE_BASE64."
+              exit 1
+            fi
             echo "::warning::Секрет DEBUG_KEYSTORE_BASE64 не задан: APK подписан временным ключом, обновление поверх прежней сборки не встанет."
           fi
 
