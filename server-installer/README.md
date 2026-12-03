@@ -4,7 +4,7 @@
 из Linux-терминала, без передачи SSH-логина, root-пароля или приватного ключа
 Android-приложению.
 
-Комплект для выпуска **WDTT Plus 20** содержит `wdtt-server` версии `20` и
+Комплект для выпуска **PanksVPN 21** содержит `wdtt-server` версии `21` и
 автономный установщик `0.20.3`, совместимый с контрактом Android-деплоя `1`.
 Версии приложения и сервера совпадают; версия скрипта учитывается отдельно,
 поскольку он может обновляться без изменения сервера. Используйте файлы из
@@ -25,7 +25,7 @@ VK-хеш.
 Для установки нужен совместимый комплект:
 
 - `install.sh`;
-- исполняемый бинарник `wdtt-server` версии `20` для Linux `amd64`
+- исполняемый бинарник `wdtt-server` версии `21` для Linux `amd64`
   (`x86_64`);
 - `SHA256SUMS` для проверки скрипта и бинарника.
 
@@ -43,8 +43,8 @@ VK-хеш.
 На странице выпуска WDTT Plus в разделе **Assets**, рядом с APK, публикуются:
 
 ```text
-WDTT-Plus-server-v20-installer-0.20.3-linux-amd64.tar.gz
-WDTT-Plus-server-v20-installer-0.20.3-linux-amd64.tar.gz.sha256
+WDTT-Plus-server-v21-installer-0.20.3-linux-amd64.tar.gz
+WDTT-Plus-server-v21-installer-0.20.3-linux-amd64.tar.gz.sha256
 ```
 
 При канонической предрелизной подготовке эти файлы создаются вместе с четырьмя
@@ -59,9 +59,9 @@ app/build/outputs/release-ready/
 архив:
 
 ```bash
-sha256sum -c WDTT-Plus-server-v20-installer-0.20.3-linux-amd64.tar.gz.sha256
-tar -xzf WDTT-Plus-server-v20-installer-0.20.3-linux-amd64.tar.gz
-cd WDTT-Plus-server-v20-installer-0.20.3-linux-amd64
+sha256sum -c WDTT-Plus-server-v21-installer-0.20.3-linux-amd64.tar.gz.sha256
+tar -xzf WDTT-Plus-server-v21-installer-0.20.3-linux-amd64.tar.gz
+cd WDTT-Plus-server-v21-installer-0.20.3-linux-amd64
 ```
 
 После распаковки внутри находятся три согласованных файла:
@@ -72,7 +72,7 @@ wdtt-server
 SHA256SUMS
 ```
 
-Это статический Linux `amd64`-файл `wdtt-server` версии `20`; внешние
+Это статический Linux `amd64`-файл `wdtt-server` версии `21`; внешние
 динамические библиотеки ему не нужны. Проверьте внутренние файлы и их версии:
 
 ```bash
@@ -82,7 +82,7 @@ bash install.sh --version
 ```
 
 Проверка должна сообщить `install.sh: OK`, `wdtt-server: OK`, версию
-установщика `0.20.3` и версию сервера `20`.
+установщика `0.20.3` и версию сервера `21`.
 
 Готовые бинарник и контрольные суммы публикуются как файлы конкретного
 выпуска, но не хранятся в истории Git. Так пользователь получает проверенный

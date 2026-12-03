@@ -82,8 +82,9 @@ internal fun RenewalNotificationsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Клиент с включённым уведомлением получит его на телефон за выбранное число дней до даты продления. " +
-                        "Дата и настройка доходят до телефона при подключении к VPN.",
+                    "Дату продления клиент видит в приложении — она обновляется при каждом подключении к VPN. " +
+                        "Отмеченные галочкой клиенты ещё и получат уведомление за выбранное число дней. " +
+                        "Главный пароль сервера дату не получает — проверяйте на пароле клиента.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

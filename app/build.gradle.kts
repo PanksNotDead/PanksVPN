@@ -46,8 +46,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "20"
-val appVersionCode = 20
+val appVersionName = "21"
+val appVersionCode = 21
 val releaseApkBaseName = "PanksVPN"
 
 val localProperties = Properties()
@@ -105,7 +105,7 @@ android {
         applicationId = "com.panks.vpn"
         minSdk = 28
         targetSdk = 35
-        versionCode = 20
+        versionCode = 21
         versionName = appVersionName
         buildConfigField("String", "MOD_RELEASE_DATE", "\"30.09.2026\"")
         buildConfigField("boolean", "TRANSPORT_DIAGNOSTICS", transportDiagnostics.toString())
@@ -168,6 +168,10 @@ android {
     buildTypes {
         getByName("debug") {
             // Название приложения задаёт flavor (client/admin).
+            // PanksVPN: сборки из GitHub Actions раздаются пользователям, поэтому
+            // они без режима отладки и подписаны постоянным ключом из секрета
+            // DEBUG_KEYSTORE_BASE64 (~/.android/debug.keystore).
+            isDebuggable = false
             buildConfigField("boolean", "REMOTE_ACTION_PREVIEW", remoteActionPreview.toString())
         }
         getByName("release") {

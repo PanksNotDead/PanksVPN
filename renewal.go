@@ -29,13 +29,18 @@ func effectiveRenewalNotifyDays(loaded *Database) int {
 	return min(loaded.RenewalNotifyDays, maxRenewalNotifyDays)
 }
 
-// renewalNoticeLine возвращает строку для GETCONF. Пустая строка значит, что
-// уведомления для клиента выключены, и приложение отменит запланированное.
+// renewalNoticeLine возвращает строку для GETCONF: «дата,дни». Дата уходит
+// клиенту при каждом подключении, чтобы он видел её в приложении. Дни = 0
+// значат, что напоминание выключено; "0,0" — дата не задана.
 func renewalNoticeLine(loaded *Database, entry *PasswordEntry) string {
-	if entry == nil || !entry.RenewalNotify || entry.RenewalAt <= 0 {
+	if entry == nil || entry.RenewalAt <= 0 {
 		return renewalNoticePrefix + "0,0\n"
 	}
-	return fmt.Sprintf("%s%d,%d\n", renewalNoticePrefix, entry.RenewalAt, effectiveRenewalNotifyDays(loaded))
+	days := 0
+	if entry.RenewalNotify {
+		days = effectiveRenewalNotifyDays(loaded)
+	}
+	return fmt.Sprintf("%s%d,%d\n", renewalNoticePrefix, entry.RenewalAt, days)
 }
 
 func parseAdminBool(value string) (bool, error) {

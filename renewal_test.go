@@ -11,8 +11,11 @@ func TestRenewalNoticeLine(t *testing.T) {
 	if got := renewalNoticeLine(loaded, nil); got != "# WDTT_RENEWAL=0,0\n" {
 		t.Fatalf("owner line = %q", got)
 	}
+	if got := renewalNoticeLine(loaded, &PasswordEntry{RenewalNotify: true}); got != "# WDTT_RENEWAL=0,0\n" {
+		t.Fatalf("no date line = %q", got)
+	}
 	entry := &PasswordEntry{RenewalAt: 1800000000}
-	if got := renewalNoticeLine(loaded, entry); got != "# WDTT_RENEWAL=0,0\n" {
+	if got := renewalNoticeLine(loaded, entry); got != "# WDTT_RENEWAL=1800000000,0\n" {
 		t.Fatalf("notify off line = %q", got)
 	}
 	entry.RenewalNotify = true

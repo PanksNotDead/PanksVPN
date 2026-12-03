@@ -987,6 +987,7 @@ fun SettingsTabContent(
     var vkCallLoggedIn by remember { mutableStateOf(VkCallSessionStore(context).isLoggedIn()) }
     // PanksVPN: после входа в VK пользователь сам создаёт себе звонок, и его хеш
     // сохраняется в активный профиль. Запуск — после перерисовки с новым хешем.
+    val renewalInfo by remember(context) { com.wdtt.plus.RenewalNotifier.state(context) }.collectAsState()
     var vkHashCreating by remember { mutableStateOf(false) }
     var startAfterVkHash by remember { mutableStateOf(false) }
 
@@ -2130,6 +2131,9 @@ fun SettingsTabContent(
                 }
             }
         }
+
+        // PanksVPN: дата продления подписки — приходит с сервера при каждом подключении.
+        renewalInfo?.let { info -> RenewalInfoCard(info) }
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -7984,4 +7988,53 @@ private fun androidx.compose.ui.graphics.Color.luminance(): Float {
     val g = green
     val b = blue
     return 0.2126f * r + 0.7152f * g + 0.0722f * b
+}
+
+
+/** PanksVPN: карточка с датой продления подписки для клиента. */
+@Composable
+private fun RenewalInfoCard(info: com.wdtt.plus.RenewalInfo) {
+    val zone = java.time.ZoneId.systemDefault()
+    val renewalDate = java.time.Instant.ofEpochSecond(info.renewalAt).atZone(zone).toLocalDate()
+    val today = java.time.LocalDate.now(zone)
+    val daysLeft = java.time.temporal.ChronoUnit.DAYS.between(today, renewalDate)
+    val dateText = renewalDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+    val overdue = daysLeft < 0
+    val soon = !overdue && info.notifyDays > 0 && daysLeft <= info.notifyDays
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = when {
+            overdue -> MaterialTheme.colorScheme.errorContainer
+            soon -> MaterialTheme.colorScheme.tertiaryContainer
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                "Продление подписки: $dateText",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                buildString {
+                    append(
+                        when {
+                            overdue -> "Срок продления прошёл — обратитесь к администратору"
+                            daysLeft == 0L -> "Продление сегодня"
+                            else -> "Осталось дней: $daysLeft"
+                        }
+                    )
+                    append(if (info.notifyDays > 0) " · напомним за ${info.notifyDays} дн." else " · напоминание выключено")
+                    if (info.receivedAt > 0) {
+                        val received = java.time.Instant.ofEpochSecond(info.receivedAt).atZone(zone)
+                            .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm"))
+                        append("\nОбновлено с сервера: $received")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }

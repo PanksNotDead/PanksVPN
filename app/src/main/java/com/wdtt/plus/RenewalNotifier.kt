@@ -15,6 +15,16 @@ import androidx.core.content.ContextCompat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Последние данные о продлении, полученные от сервера при подключении. */
+data class RenewalInfo(
+    val renewalAt: Long,
+    val notifyDays: Int,
+    val receivedAt: Long,
+)
 
 /**
  * PanksVPN: уведомление о скором продлении подписки.
@@ -29,6 +39,26 @@ object RenewalNotifier {
     private const val KEY_AT = "renewal_at"
     private const val KEY_DAYS = "notify_days"
     private const val KEY_NOTIFIED_FOR = "notified_for"
+    private const val KEY_RECEIVED_AT = "received_at"
+
+    private val stateFlow = MutableStateFlow<RenewalInfo?>(null)
+    private var loaded = false
+
+    /** Дата продления для экрана приложения; обновляется при каждом подключении. */
+    fun state(context: Context): StateFlow<RenewalInfo?> {
+        if (!loaded) {
+            loaded = true
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            stateFlow.value = readInfo(prefs)
+        }
+        return stateFlow.asStateFlow()
+    }
+
+    private fun readInfo(prefs: android.content.SharedPreferences): RenewalInfo? {
+        val at = prefs.getLong(KEY_AT, 0)
+        if (at <= 0) return null
+        return RenewalInfo(at, prefs.getInt(KEY_DAYS, 0), prefs.getLong(KEY_RECEIVED_AT, 0))
+    }
     private const val CHANNEL_ID = "renewal_notice"
     private const val NOTIFICATION_ID = 0x5245_4E57
     private const val DAY_SECONDS = 86_400L
@@ -54,8 +84,14 @@ object RenewalNotifier {
     }
 
     fun update(context: Context, renewalAt: Long, days: Int) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putLong(KEY_AT, renewalAt).putInt(KEY_DAYS, days).apply()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putLong(KEY_AT, renewalAt)
+            .putInt(KEY_DAYS, days)
+            .putLong(KEY_RECEIVED_AT, System.currentTimeMillis() / 1000)
+            .apply()
+        loaded = true
+        stateFlow.value = readInfo(prefs)
         check(context)
     }
 
