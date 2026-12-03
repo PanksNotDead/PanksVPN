@@ -57,8 +57,9 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p ~/.android
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            keystore="$RUNNER_TEMP/panks-signing.keystore"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$keystore"
+            echo "PANKS_KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
             echo "Используется постоянный ключ из секрета DEBUG_KEYSTORE_BASE64"
           else
             if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
@@ -95,6 +96,16 @@ jobs:
           name: PanksVPN-apk
           path: out/*.apk
           if-no-files-found: error
+
+      - name: Проверка подписи APK
+        if: env.PANKS_KEYSTORE_FILE != ''
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+          for apk in out/*.apk; do
+            certs="$("$apksigner" verify --print-certs "$apk")"
+            echo "$apk: $(grep -m1 'certificate DN' <<<"$certs")"
+            grep -q 'CN=PanksNotDead' <<<"$certs" || { echo "::error::$apk подписан не ключом PanksVPN"; exit 1; }
+          done
 
       - name: Тесты сервера (Go)
         run: go test ./...
