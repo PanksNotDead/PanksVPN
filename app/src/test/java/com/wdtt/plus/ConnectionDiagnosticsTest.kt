@@ -46,4 +46,12 @@ class ConnectionDiagnosticsTest {
             "FAILED 4 udp dtls timeout 8002 extra", "FAILED 4 unknown dtls timeout 8002",
         )) assertNull(connectionEventLog(event, 4))
     }
+    @Test fun detailShowsExactErrorForDiagnosis() {
+        val detail = connectionEventLog("DETAIL tcp TURN TCP подключение 1.2.3.4:443: connect: connection refused", 4)!!
+        assertTrue(detail.warning)
+        assertTrue(detail.message.startsWith("TCP: точная ошибка — TURN TCP"))
+        assertTrue(detail.message.endsWith("connection refused"))
+        assertNull(connectionEventLog("DETAIL unknown boom", 4))
+        assertNull(connectionEventLog("DETAIL tcp", 4))
+    }
 }

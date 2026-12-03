@@ -62,6 +62,13 @@ internal fun connectionEventLog(event: String, networkEpoch: Long): ConnectionEv
             if (parts.size != 2 || parts[1].toLongOrNull() != networkEpoch) return null
             ConnectionEventLog("udp_backoff", "Рабочих UDP-каналов нет. Пробуем TCP/TLS; новые проверки внешнего UDP отложены на 5 минут.", warning = true)
         }
+        "DETAIL" -> {
+            if (parts.size < 3) return null
+            val path = connectionPathTitle(parts[1]) ?: return null
+            val detail = event.trim().substringAfter(' ').substringAfter(' ').trim().take(220)
+            if (detail.isEmpty()) return null
+            ConnectionEventLog("detail_${parts[1]}", "$path: точная ошибка — $detail", warning = true)
+        }
         "PAUSED" -> ConnectionEventLog("paused", "Лимит попыток исчерпан. Смените сеть или подключитесь заново.", warning = true)
         else -> null
     }

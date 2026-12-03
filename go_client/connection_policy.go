@@ -389,6 +389,9 @@ func (l *connectionLease) finish(err error, cancelled bool) {
 			return
 		}
 		log.Printf("[CONNECTION] FAILED %d %s %s %s %d", a.epoch, l.path.kind(), l.stage, connectionFailureReason(err), time.Since(l.started).Milliseconds())
+		if detail := connectionFailureDetail(err); detail != "" {
+			log.Printf("[CONNECTION] DETAIL %s %s", l.path.kind(), detail)
+		}
 		if connectionPathFailure(err) {
 			if l.path.kind() == "udp" || l.path.kind() == "h3" {
 				if a.readyKinds["udp"]+a.readyKinds["h3"] == 0 {
@@ -414,6 +417,19 @@ func (l *connectionLease) finish(err error, cancelled bool) {
 		}
 	}
 	a.notifyLocked()
+}
+
+// connectionFailureDetail — текст исходной ошибки для лога приложения
+// (например, «connection refused» или «network is unreachable»).
+func connectionFailureDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := strings.Join(strings.Fields(err.Error()), " ")
+	if len(text) > 220 {
+		text = text[:220]
+	}
+	return text
 }
 
 func connectionFailureReason(err error) string {
