@@ -536,8 +536,8 @@ fun FloatingToolbar(
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 4.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    }
                     )
+                    }
 
                     Text(
                         "Тема",
