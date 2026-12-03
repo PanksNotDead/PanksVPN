@@ -1103,7 +1103,7 @@ class SettingsStore(context: Context) {
                         CONNECTION_PASSWORD,
                         profile
                     ),
-                    workersPerHash = it[getProfileKey(WORKERS_PER_HASH, profile)] ?: 18,
+                    workersPerHash = it[getProfileKey(WORKERS_PER_HASH, profile)] ?: DEFAULT_TUNNEL_WORKERS,
                     manualPortsEnabled = it[getProfileKey(MANUAL_PORTS_ENABLED, profile)] ?: false,
                     serverDtlsPort = it[getProfileKey(SERVER_DTLS_PORT, profile)] ?: 56000,
                     serverWgPort = it[getProfileKey(SERVER_WG_PORT, profile)] ?: 56001,
@@ -1376,7 +1376,7 @@ class SettingsStore(context: Context) {
     }
     val workersPerHash: Flow<Int> = preferencesFlow.map { prefs ->
         val profile = prefs[ACTIVE_PROFILE] ?: 0
-        prefs[getProfileKey(WORKERS_PER_HASH, profile)] ?: 18
+        prefs[getProfileKey(WORKERS_PER_HASH, profile)] ?: DEFAULT_TUNNEL_WORKERS
     }
     val protocol: Flow<String> = preferencesFlow.map { prefs ->
         val profile = prefs[ACTIVE_PROFILE] ?: 0
@@ -2307,7 +2307,7 @@ class SettingsStore(context: Context) {
                     CONNECTION_PASSWORD,
                     profile
                 ),
-                workersPerHash = prefs[getProfileKey(WORKERS_PER_HASH, profile)] ?: 18,
+                workersPerHash = prefs[getProfileKey(WORKERS_PER_HASH, profile)] ?: DEFAULT_TUNNEL_WORKERS,
                 profileMaxWorkers = (prefs[getProfileKey(PROFILE_MAX_WORKERS, profile)] ?: 0)
                     .coerceIn(0, APP_MAX_WORKERS),
                 manualPortsEnabled = prefs[getProfileKey(MANUAL_PORTS_ENABLED, profile)] ?: false,
@@ -2550,7 +2550,7 @@ class SettingsStore(context: Context) {
                 put("peer", prefs[getProfileKey(PEER, profile)].orEmpty())
                 put("vkHashes", prefs[getProfileKey(VK_HASHES, profile)].orEmpty())
                 put("secondaryVkHash", prefs[getProfileKey(SECONDARY_VK_HASH, profile)].orEmpty())
-                put("workersPerHash", prefs[getProfileKey(WORKERS_PER_HASH, profile)] ?: 18)
+                put("workersPerHash", prefs[getProfileKey(WORKERS_PER_HASH, profile)] ?: DEFAULT_TUNNEL_WORKERS)
                 put("profileMaxWorkers", prefs[getProfileKey(PROFILE_MAX_WORKERS, profile)] ?: 0)
                 put("protocol", prefs[getProfileKey(PROTOCOL, profile)] ?: "udp")
                 put("listenPort", prefs[getProfileKey(LISTEN_PORT, profile)] ?: 9000)
@@ -2895,7 +2895,7 @@ class SettingsStore(context: Context) {
             }
             val workersKey = getProfileKey(WORKERS_PER_HASH, profile)
             prefs[workersKey] = reconcileTunnelWorkerCountForProfileLimit(
-                selectedWorkers = prefs[workersKey] ?: 18,
+                selectedWorkers = prefs[workersKey] ?: DEFAULT_TUNNEL_WORKERS,
                 previousProfileMaxWorkers = prefs[seenKey],
                 currentProfileMaxWorkers = currentLimit,
                 remoteManaged = true,
@@ -3134,7 +3134,7 @@ class SettingsStore(context: Context) {
                     normalizedLimit
                 } else {
                     reconcileTunnelWorkerCountForProfileLimit(
-                        selectedWorkers = this[selectedWorkersKey] ?: 18,
+                        selectedWorkers = this[selectedWorkersKey] ?: DEFAULT_TUNNEL_WORKERS,
                         previousProfileMaxWorkers = previousLimit,
                         currentProfileMaxWorkers = normalizedLimit,
                         remoteManaged = true,

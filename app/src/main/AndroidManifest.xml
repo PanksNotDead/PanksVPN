@@ -171,6 +171,11 @@
             android:windowSoftInputMode="adjustResize"
             android:exported="false" />
 
+        <!-- PanksVPN: напоминание о продлении подписки -->
+        <receiver
+            android:name=".RenewalAlarmReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".CaptchaCancelReceiver"
             android:exported="false" />

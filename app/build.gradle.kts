@@ -132,6 +132,25 @@ android {
         }
     }
 
+    // PanksVPN: два приложения из одних исходников.
+    //  client — для пользователей: только подключение, без Деплоя и администрирования.
+    //  admin  — для владельца сервера: всё, включая управление клиентами.
+    flavorDimensions += "role"
+    productFlavors {
+        create("client") {
+            dimension = "role"
+            isDefault = true
+            buildConfigField("boolean", "ADMIN_APP", "false")
+            manifestPlaceholders["appLabel"] = "PanksVPN"
+        }
+        create("admin") {
+            dimension = "role"
+            applicationIdSuffix = ".admin"
+            buildConfigField("boolean", "ADMIN_APP", "true")
+            manifestPlaceholders["appLabel"] = "PanksVPN Admin"
+        }
+    }
+
     signingConfigs {
         create("release") {
             if (releaseKeystoreFile?.isFile == true) {
@@ -148,8 +167,7 @@ android {
 
     buildTypes {
         getByName("debug") {
-            // Сборки GitHub Actions — основной вариант PanksVPN.
-            manifestPlaceholders["appLabel"] = "PanksVPN"
+            // Название приложения задаёт flavor (client/admin).
             buildConfigField("boolean", "REMOTE_ACTION_PREVIEW", remoteActionPreview.toString())
         }
         getByName("release") {

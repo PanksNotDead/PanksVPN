@@ -72,6 +72,9 @@ func TestWorkerDistributionByHashUsesAllHashesWithoutOverloadingOne(t *testing.T
 		{name: "27 workers across four hashes", workerCount: 27, hashCount: 4, want: []int{9, 9, 9, 0}},
 		{name: "36 workers across four hashes", workerCount: 36, hashCount: 4, want: []int{9, 9, 9, 9}},
 		{name: "maximum workers across four hashes", workerCount: 108, hashCount: 4, want: []int{27, 27, 27, 27}},
+		{name: "one worker", workerCount: 1, hashCount: 1, want: []int{1}},
+		{name: "default ten workers on one hash", workerCount: 10, hashCount: 1, want: []int{10}},
+		{name: "ten workers across two hashes", workerCount: 10, hashCount: 2, want: []int{9, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := workerDistributionByHash(tc.workerCount, tc.hashCount); !reflect.DeepEqual(got, tc.want) {

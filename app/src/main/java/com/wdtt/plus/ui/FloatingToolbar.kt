@@ -490,6 +490,9 @@ fun FloatingToolbar(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
 
+                    // PanksVPN: роль задаётся самим приложением (клиентское или админское),
+                    // переключатель «Админ / Юзер» скрыт.
+                    if (false) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -533,6 +536,7 @@ fun FloatingToolbar(
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 4.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    }
                     )
 
                     Text(

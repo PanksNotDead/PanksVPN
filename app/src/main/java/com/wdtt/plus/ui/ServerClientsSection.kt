@@ -366,6 +366,7 @@ fun ServerClientsSection(
     var changedPasswordClient by remember { mutableStateOf<ServerClientInfo?>(null) }
     var pendingAction by remember { mutableStateOf<PendingClientAction?>(null) }
     var expiryClient by remember { mutableStateOf<ServerClientInfo?>(null) }
+    var showRenewalNotifications by rememberSaveable { mutableStateOf(false) }
     var qrData by remember { mutableStateOf<ClientQrData?>(null) }
     var detailsClient by remember { mutableStateOf<ServerClientInfo?>(null) }
     var showServerTools by rememberSaveable { mutableStateOf(false) }
@@ -711,6 +712,15 @@ fun ServerClientsSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // PanksVPN: даты продления и уведомления клиентов.
+                    OutlinedButton(
+                        onClick = { showRenewalNotifications = true },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    ) {
+                        val notified = current.clients.count { it.renewalNotify && it.renewalAt > 0 }
+                        Text("Продление и уведомления · за ${current.renewalNotifyDays} дн. · $notified получат")
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -879,17 +889,17 @@ fun ServerClientsSection(
                                 onToggle = {
                                     pendingAction = if (selectedClient.status == "deactivated") {
                                         PendingClientAction(
-                                            title = "Включаю клиента...",
-                                            message = "Включить доступ «${selectedClient.displayName()}»?",
-                                            confirmLabel = "Включить",
+                                            title = "Возобновляю подписку...",
+                                            message = "Возобновить подписку «${selectedClient.displayName()}»? Клиент снова сможет подключаться.",
+                                            confirmLabel = "Возобновить",
                                             danger = false,
                                             run = { ServerAdminClient.activate(target, selectedClient.password) }
                                         )
                                     } else {
                                         PendingClientAction(
-                                            title = "Отключаю клиента...",
-                                            message = "Отключить доступ «${selectedClient.displayName()}»? Текущее соединение завершится, но привязка устройства сохранится.",
-                                            confirmLabel = "Откл.",
+                                            title = "Приостанавливаю подписку...",
+                                            message = "Приостановить подписку «${selectedClient.displayName()}»? Клиент не удаляется: устройство, трафик и даты сохранятся, текущее соединение завершится. Возобновить можно в любой момент.",
+                                            confirmLabel = "Приостановить",
                                             danger = true,
                                             run = { ServerAdminClient.deactivate(target, selectedClient.password) }
                                         )
@@ -911,6 +921,47 @@ fun ServerClientsSection(
             }
         }
     }
+    }
+
+    if (showRenewalNotifications) {
+        state?.let { current ->
+            RenewalNotificationsDialog(
+                clients = current.clients,
+                notifyDays = current.renewalNotifyDays,
+                busy = busy,
+                onSaveDays = { days ->
+                    busy = true
+                    status = "Сохраняю срок уведомлений..."
+                    scope.launch {
+                        runCatching { ServerAdminClient.setRenewalDays(target, days) }
+                            .onSuccess { result ->
+                                status = result.message
+                                runCatching { ServerAdminClient.list(target) }
+                                    .onSuccess(::applyFreshServerState)
+                                    .onFailure(::recordRefreshFailure)
+                            }
+                            .onFailure { status = "Ошибка: ${it.message ?: "не удалось сохранить"}" }
+                        busy = false
+                    }
+                },
+                onSaveClient = { client, renewalAt, notify ->
+                    busy = true
+                    status = "Сохраняю продление «${client.displayName()}»..."
+                    scope.launch {
+                        runCatching { ServerAdminClient.setRenewal(target, client.password, renewalAt, notify) }
+                            .onSuccess { result ->
+                                status = result.message
+                                runCatching { ServerAdminClient.list(target) }
+                                    .onSuccess(::applyFreshServerState)
+                                    .onFailure(::recordRefreshFailure)
+                            }
+                            .onFailure { status = "Ошибка: ${it.message ?: "не удалось сохранить"}" }
+                        busy = false
+                    }
+                },
+                onDismiss = { showRenewalNotifications = false },
+            )
+        } ?: run { showRenewalNotifications = false }
     }
 
     if (filtersExpanded) {
@@ -1424,6 +1475,11 @@ private fun ClientsList(
                                 append(formatExpiry(client.expiresAt))
                                 append(" · ")
                                 append(formatBytes(client.downBytes + client.upBytes))
+                                if (client.renewalAt > 0) {
+                                    append(" · продление ")
+                                    append(formatRenewalDate(client.renewalAt))
+                                    if (client.renewalNotify) append(" 🔔")
+                                }
                                 if (client.deviceId.isBlank()) append(" · не привязан")
                                 if (client.vkHash.isBlank()) append(" · хеш у клиента")
                             },
@@ -1646,7 +1702,7 @@ private fun ServerClientActions(
                     null,
                     Modifier.size(16.dp)
                 )
-                Text(if (client.status == "deactivated") " Включить" else " Отключить")
+                Text(if (client.status == "deactivated") " Возобновить" else " Приостановить")
             }
             OutlinedButton(
                 onClick = onDelete,
@@ -1842,7 +1898,7 @@ private fun ClientDetailsDialog(
                                         OutlinedButton(onClick = { copyText(context, "Пароль WDTT", client.password) }) { Text("Копировать пароль") }
                                         OutlinedButton(onClick = { link?.let { copyText(context, "Ссылка WDTT", it) } }, enabled = link != null) { Text("Копировать ссылку") }
                                     }
-                                    InfoLine("Статус", when (client.status) { "active" -> "активен"; "deactivated" -> "отключён"; "expired" -> "истёк"; else -> client.status })
+                                    InfoLine("Статус", when (client.status) { "active" -> "активен"; "deactivated" -> "приостановлен"; "expired" -> "истёк"; else -> client.status })
                                     InfoLine("Срок", formatExpiry(client.expiresAt))
                                     InfoLine("Порты", client.ports)
                                     InfoLine("ВК-хеш", client.vkHash.ifBlank { "не задан" })
@@ -2197,7 +2253,7 @@ private fun StatusChip(status: String) {
     val label = when (status) {
         "active" -> "Активен"
         "expired" -> "Истёк"
-        "deactivated" -> "Откл."
+        "deactivated" -> "Пауза"
         else -> status.ifBlank { "?" }
     }
     Surface(
@@ -2913,7 +2969,7 @@ private fun ClientQrDialog(
 private fun ServerClientInfo.maskedPassword(): String =
     if (password.length <= 8) "Пароль: ••••" else "Пароль: ${password.take(3)}••••${password.takeLast(3)}"
 
-private fun ServerClientInfo.displayName(): String =
+internal fun ServerClientInfo.displayName(): String =
     label.ifBlank { "Без имени" }
 
 private fun ServerClientInfo.safeFileName(): String =

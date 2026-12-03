@@ -264,6 +264,9 @@ type PasswordEntry struct {
 	Ports          string                   `json:"ports,omitempty"` // "dtls,wg,tun"
 	IsDeactivated  bool                     `json:"is_deactivated,omitempty"`
 	BindHistory    []BindHistoryEntry       `json:"bind_history,omitempty"`
+	// PanksVPN: дата продления и признак уведомления клиента о ней.
+	RenewalAt     int64 `json:"renewal_at,omitempty"`
+	RenewalNotify bool  `json:"renewal_notify,omitempty"`
 }
 
 type TrafficImport struct {
@@ -319,6 +322,8 @@ type Database struct {
 	AdminTraffic   []TrafficBucket           `json:"admin_traffic,omitempty"`
 	Passwords      map[string]*PasswordEntry `json:"passwords"`
 	Devices        map[string]*ClientDevice  `json:"devices"`
+	// PanksVPN: за сколько дней до продления клиент получает уведомление (0 = 3).
+	RenewalNotifyDays int `json:"renewal_notify_days,omitempty"`
 }
 
 type deviceInfoPayload struct {
@@ -1949,7 +1954,8 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 				authorized = true
 				snapshot := *dev
 				connDevice = &snapshot
-				configResponse = transportCapabilities() + buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
+				configResponse = transportCapabilities() + renewalNoticeLine(db, entry) +
+					buildClientConfig(keys.serverPublic, dev.PrivKey, dev.IP, clientPort)
 			} else {
 				configResponse = "NOCONF"
 			}

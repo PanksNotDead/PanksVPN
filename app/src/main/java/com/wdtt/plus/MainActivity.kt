@@ -1491,6 +1491,10 @@ internal fun isMainTabVisible(
     return isAdminInterface && !linkMode && !remoteManagedProfile
 }
 
+/** PanksVPN: роль интерфейса фиксирована типом приложения. */
+internal fun appInterfaceRole(@Suppress("UNUSED_PARAMETER") storedRole: String): String =
+    if (BuildConfig.ADMIN_APP) "admin" else "user"
+
 internal fun effectiveInterfaceRole(
     storedRole: String,
     remoteManagedProfile: Boolean,
@@ -1564,8 +1568,10 @@ private fun MainScreen(
     val profileNames = startupSettings!!.profileNames
     val wdttLinkMode = startupSettings!!.linkMode
     val remoteManagedProfile = startupSettings!!.remoteManaged
+    // PanksVPN: роль задаётся сборкой. Клиентское приложение — только «Юзер»
+    // (без Деплоя и администрирования), админское — всегда «Админ».
     val interfaceRole = effectiveInterfaceRole(
-        storedRole = storedInterfaceRole,
+        storedRole = appInterfaceRole(storedInterfaceRole),
         remoteManagedProfile = remoteManagedProfile,
     )
     SideEffect(onUiReadyForFirstDraw)
@@ -1749,10 +1755,12 @@ private fun MainScreen(
         remoteManagedProfile,
     ) {
         navItems.filter { item ->
+            // PanksVPN: в админском приложении Деплой виден всегда (кроме чужих
+            // управляемых профилей), в клиентском — никогда.
             isMainTabVisible(
                 tabId = item.id,
-                isAdminInterface = isAdminInterface,
-                linkMode = wdttLinkMode,
+                isAdminInterface = BuildConfig.ADMIN_APP && isAdminInterface,
+                linkMode = if (BuildConfig.ADMIN_APP) false else wdttLinkMode,
                 remoteManagedProfile = remoteManagedProfile,
             )
         }

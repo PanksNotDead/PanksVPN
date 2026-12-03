@@ -125,6 +125,7 @@ type adminServerInfo struct {
 	Traffic                adminTrafficPeriod `json:"traffic"`
 	AdminTraffic           adminTrafficPeriod `json:"admin_traffic"`
 	AdminProfile           AdminProfileEntry  `json:"admin_profile,omitempty"`
+	RenewalNotifyDays      int                `json:"renewal_notify_days"`
 }
 
 var (
@@ -189,6 +190,8 @@ type adminPasswordInfo struct {
 	Ports           string             `json:"ports"`
 	Status          string             `json:"status"`
 	ExpiresAt       int64              `json:"expires_at,omitempty"`
+	RenewalAt       int64              `json:"renewal_at,omitempty"`
+	RenewalNotify   bool               `json:"renewal_notify,omitempty"`
 	PurgeAfter      int64              `json:"purge_after,omitempty"`
 	DownBytes       int64              `json:"down_bytes,omitempty"`
 	UpBytes         int64              `json:"up_bytes,omitempty"`
@@ -357,6 +360,10 @@ func executeAdminCommand(configDir string, loaded *Database, rest []string, wgDe
 		response, err = adminSetPasswordHash(configDir, loaded, rest[1:])
 	case "set-expiry":
 		response, err = adminSetPasswordExpiry(configDir, loaded, rest[1:])
+	case "set-renewal":
+		response, err = adminSetRenewal(configDir, loaded, rest[1:])
+	case "set-renewal-days":
+		response, err = adminSetRenewalDays(configDir, loaded, rest[1:])
 	case "set-retention":
 		response, err = adminSetPasswordRetention(configDir, loaded, rest[1:])
 	case "set-ports":
@@ -1002,6 +1009,7 @@ func buildAdminServerInfo(configDir string, loaded *Database) *adminServerInfo {
 	maxWorkersPerAccess, maxClientMbps := configuredAccessRuntimeLimits()
 	udpWriteStats := currentOpportunisticUDPWriteStats()
 	return &adminServerInfo{
+		RenewalNotifyDays:      effectiveRenewalNotifyDays(loaded),
 		WDTTPlusVersion:        wdttServerVersion,
 		BinarySHA256:           runningBinarySHA256(),
 		WGBackend:              activeWGBackend.Load(),
@@ -1243,6 +1251,8 @@ func buildAdminPasswordInfo(loaded *Database, password string, entry *PasswordEn
 	info.Label = entry.Label
 	info.VkHash = entry.VkHash
 	info.ExpiresAt = entry.ExpiresAt
+	info.RenewalAt = entry.RenewalAt
+	info.RenewalNotify = entry.RenewalNotify
 	info.PurgeAfter = entry.PurgeAfter
 	info.DownBytes = entry.DownBytes
 	info.UpBytes = entry.UpBytes

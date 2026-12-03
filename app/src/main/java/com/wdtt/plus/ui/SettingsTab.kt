@@ -42,6 +42,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
@@ -231,7 +233,8 @@ import java.io.File
 
 internal fun proxySettingsButtonShowsLabel(availableWidthDp: Int): Boolean = availableWidthDp >= 290
 
-private const val WORKERS_PER_GROUP = 9
+// PanksVPN: потоки выбираются с шагом 1, минимум — 1.
+private const val WORKERS_PER_GROUP = 1
 private const val REMOTE_ACTION_REFRESH_MS = 10 * 60 * 1000L
 
 private fun mainActivityFrom(context: Context): MainActivity? {
@@ -4034,11 +4037,32 @@ private fun TunnelLaunchParametersDialog(
                         )
                     }
                 }
-                Text(
-                    text = "${currentWorkers.toInt()}",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val stepEnabled = !tunnelRunning
+                    IconButton(
+                        onClick = {
+                            val next = (currentWorkers - 1f).coerceAtLeast(WORKERS_PER_GROUP.toFloat())
+                            onWorkersChange(next)
+                            onWorkersChangeFinished(next)
+                        },
+                        enabled = stepEnabled && currentWorkers > WORKERS_PER_GROUP,
+                        modifier = Modifier.size(32.dp),
+                    ) { Icon(Icons.Default.Remove, contentDescription = "Меньше потоков") }
+                    Text(
+                        text = "${currentWorkers.toInt()}",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    IconButton(
+                        onClick = {
+                            val next = (currentWorkers + 1f).coerceAtMost(dynamicMaxWorkers)
+                            onWorkersChange(next)
+                            onWorkersChangeFinished(next)
+                        },
+                        enabled = stepEnabled && currentWorkers < dynamicMaxWorkers,
+                        modifier = Modifier.size(32.dp),
+                    ) { Icon(Icons.Default.Add, contentDescription = "Больше потоков") }
+                }
             }
 
             Spacer(Modifier.height(2.dp))
@@ -5135,7 +5159,7 @@ private fun InfoSection(title: String, body: String) {
     Spacer(Modifier.height(4.dp))
 }
 
-// Округление до ближайшего кратного WORKERS_PER_GROUP
+// Округление до целого числа потоков (шаг WORKERS_PER_GROUP = 1)
 private fun roundToGroup(value: Float, maxW: Float = 96f): Float {
     val rounded = (Math.round(value / WORKERS_PER_GROUP) * WORKERS_PER_GROUP).toFloat()
     return rounded.coerceIn(WORKERS_PER_GROUP.toFloat(), maxW)

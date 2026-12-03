@@ -69,7 +69,9 @@ data class ServerAdminState(
     val traffic: ServerTrafficPeriod,
     val adminTraffic: ServerTrafficPeriod,
     val adminProfile: ServerAdminProfileInfo,
-    val clients: List<ServerClientInfo>
+    val clients: List<ServerClientInfo>,
+    // PanksVPN: за сколько дней до продления клиенты получают уведомление.
+    val renewalNotifyDays: Int = 3,
 ) {
     val linkHost: String
         get() = publicHost.ifBlank { "" }
@@ -131,7 +133,10 @@ data class ServerClientInfo(
     val bindEventsCount: Int,
     val traffic: ServerTrafficPeriod,
     val device: ServerDeviceInfo?,
-    val bindHistory: List<ServerBindEvent>
+    val bindHistory: List<ServerBindEvent>,
+    // PanksVPN: дата продления (unix, 0 = не задана) и уведомление о ней.
+    val renewalAt: Long = 0,
+    val renewalNotify: Boolean = false,
 ) {
     val title: String
         get() = label.ifBlank { "Без имени" }
@@ -309,6 +314,25 @@ object ServerAdminClient {
                 )
             }
         }
+
+    /** PanksVPN: дата продления клиента (unix, 0 — убрать) и включение уведомления. */
+    suspend fun setRenewal(
+        target: ServerAdminTarget,
+        password: String,
+        renewalAt: Long,
+        notify: Boolean,
+    ): ServerAdminActionResult = runArgsAction(
+        target,
+        listOf(
+            "set-renewal", "--password", password,
+            "--at", renewalAt.coerceAtLeast(0).toString(),
+            "--notify", notify.toString(),
+        ),
+    )
+
+    /** PanksVPN: за сколько дней до продления приходит уведомление (для всех клиентов). */
+    suspend fun setRenewalDays(target: ServerAdminTarget, days: Int): ServerAdminActionResult =
+        runArgsAction(target, listOf("set-renewal-days", "--days", days.coerceIn(1, 60).toString()))
 
     suspend fun setLabel(target: ServerAdminTarget, password: String, label: String): ServerAdminActionResult =
         withContext(Dispatchers.IO) {
@@ -792,6 +816,7 @@ object ServerAdminClient {
         }
         val defaultPorts = server.optString("default_ports", "56000,56001,9000")
         return ServerAdminState(
+            renewalNotifyDays = server.optInt("renewal_notify_days", 3).coerceIn(1, 60),
             publicHost = server.optString("public_ip", ""),
             effectivePublicHost = server.optString("effective_public_ip", ""),
             dns = server.optString("dns", ""),
@@ -862,6 +887,8 @@ object ServerAdminClient {
             ports = json.optString("ports", "56000,56001,9000"),
             status = json.optString("status", "active"),
             expiresAt = json.optLong("expires_at", 0),
+            renewalAt = json.optLong("renewal_at", 0),
+            renewalNotify = json.optBoolean("renewal_notify", false),
             downBytes = json.optLong("down_bytes", 0),
             upBytes = json.optLong("up_bytes", 0),
             deviceId = json.optString("device_id"),

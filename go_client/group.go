@@ -54,9 +54,9 @@ func workerDistributionByHash(workerCount, hashCount int) []int {
 		return nil
 	}
 	distribution := make([]int, hashCount)
-	groupCount := workerCount / workersPerGroup
-	for group := 0; group < groupCount; group++ {
-		distribution[group%hashCount] += workersPerGroup
+	// Последняя группа может быть неполной: число потоков задаётся с шагом 1.
+	for group := 0; group*workersPerGroup < workerCount; group++ {
+		distribution[group%hashCount] += min(workersPerGroup, workerCount-group*workersPerGroup)
 	}
 	return distribution
 }
@@ -70,7 +70,7 @@ func workerHashCandidates(hashes []string, hashIndex, requestedWorkers int, fall
 		return []string{hashes[primary]}
 	}
 
-	groupCount := requestedWorkers / workersPerGroup
+	groupCount := (requestedWorkers + workersPerGroup - 1) / workersPerGroup
 	if groupCount < 1 {
 		groupCount = 1
 	}

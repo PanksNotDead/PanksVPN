@@ -2241,6 +2241,13 @@ object TunnelManager {
                         return@forEachLine
                     }
 
+                    RenewalNotifier.parseMarker(lineTrim)?.let { (renewalAt, days) ->
+                        lastContext?.applicationContext?.let { ctx ->
+                            runCatching { RenewalNotifier.update(ctx, renewalAt, days) }
+                        }
+                        return@forEachLine
+                    }
+
                     if (lineTrim.startsWith("PEER_DNS_WAIT|")) {
                         val host = lineTrim.substringAfter('|').trim().ifBlank { "сервер" }
                         if (peerDnsWaitStartedAtMs == 0L) {
@@ -2549,9 +2556,12 @@ object TunnelManager {
                             lineTrim.contains("неверный пароль") -> "Неверный пароль подключения"
                             accessExpired -> "Срок действия пароля истёк"
                             lineTrim.contains("другому устройству") -> "Пароль привязан к другому устройству"
+                            lineTrim.contains("приостановлена") -> "Подписка приостановлена"
                             else -> "Ошибка авторизации"
                         }
                         val action = when {
+                            lineTrim.contains("приостановлена") ->
+                                "Администратор приостановил вашу подписку. Обратитесь к нему, чтобы возобновить доступ."
                             lineTrim.contains("неверный пароль") ->
                                 "Проверьте пароль в «Секретах» или вставьте актуальную wdtt:// ссылку."
                             accessExpired ->

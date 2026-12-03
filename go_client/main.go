@@ -410,7 +410,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:9000", "локальный адрес")
 	vkHash := flag.String("vk", "", "хеши VK-звонков (через запятую)")
 	peerAddr := flag.String("peer", "", "адрес:порт VPS сервера")
-	numW := flag.Int("n", 24, "количество воркеров (кратно 9)")
+	numW := flag.Int("n", 10, "количество воркеров (от 1)")
 	checkHashes := flag.Bool("check-hashes", false, "проверить VK-хеши и выйти")
 	configFirstStart := flag.Bool(
 		"config-first-start",
@@ -610,10 +610,10 @@ func main() {
 	if *numW > maxWorkers {
 		*numW = maxWorkers
 	}
-	if *numW < workersPerGroup {
-		*numW = workersPerGroup
+	// PanksVPN: любое число потоков от 1; последняя группа может быть неполной.
+	if *numW < 1 {
+		*numW = 1
 	}
-	*numW = (*numW / workersPerGroup) * workersPerGroup
 	useConfigFirstStart := true // Both connection modes verify the server before adding workers.
 	_ = configFirstStart        // Retained CLI option for callers using the existing startup contract.
 	useHashFallback := *hashFallback
@@ -698,7 +698,7 @@ func main() {
 		localPort = "9000"
 	}
 
-	numGroups := *numW / workersPerGroup
+	numGroups := (*numW + workersPerGroup - 1) / workersPerGroup
 
 	wrapStatus := "OFF"
 	if len(wrapKey) == wrapKeyLen {
@@ -754,6 +754,10 @@ func main() {
 				return
 			}
 			finalConf := rawConf
+			// PanksVPN: дата продления для уведомления на телефоне.
+			if notice, ok := renewalNoticeFromConfig(rawConf); ok {
+				log.Printf("RENEWAL_NOTICE|%s", notice)
+			}
 			if !strings.Contains(finalConf, "MTU =") {
 				lines := strings.Split(finalConf, "\n")
 				var newLines []string
@@ -855,7 +859,8 @@ func main() {
 			waitForPrimaryCredentials = primaryCredentialsReady
 		}
 
-		ids := make([]int, workersPerGroup)
+		groupSize := min(workersPerGroup, *numW-g*workersPerGroup)
+		ids := make([]int, groupSize)
 		for i := range ids {
 			ids[i] = workerIDCounter
 			workerIDCounter++

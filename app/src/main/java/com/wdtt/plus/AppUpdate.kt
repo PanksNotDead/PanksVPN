@@ -310,7 +310,9 @@ fun selectUpdateApkAsset(release: AppReleaseInfo): AppReleaseAsset? {
             it.name.endsWith(".apk", ignoreCase = true) &&
                 it.sha256 != null &&
                 it.sizeBytes in 1..MAX_UPDATE_APK_BYTES &&
-                isTrustedUpdateDownloadUrl(it.downloadUrl, initialRequest = true)
+                isTrustedUpdateDownloadUrl(it.downloadUrl, initialRequest = true) &&
+                // PanksVPN: клиентское и админское приложения обновляются только своими APK.
+                it.name.contains("Admin", ignoreCase = true) == BuildConfig.ADMIN_APP
         }
     if (apkAssets.isEmpty()) return null
 

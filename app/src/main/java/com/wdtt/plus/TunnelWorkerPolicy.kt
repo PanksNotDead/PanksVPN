@@ -3,14 +3,15 @@ package com.wdtt.plus
 internal const val TUNNEL_WORKERS_PER_GROUP = 9
 internal const val APP_MAX_WORKERS = 108
 
+// PanksVPN: число потоков выбирается с шагом 1 (от 1 до предела профиля или 108).
+internal const val TUNNEL_MIN_WORKERS = 1
+internal const val DEFAULT_TUNNEL_WORKERS = 10
+
 internal fun normalizeTunnelWorkerCount(requested: Int, profileMaxWorkers: Int = 0): Int {
-    val configuredMaximum = (profileMaxWorkers / TUNNEL_WORKERS_PER_GROUP) * TUNNEL_WORKERS_PER_GROUP
-    val maximum = configuredMaximum.takeIf { it >= TUNNEL_WORKERS_PER_GROUP }
+    val maximum = profileMaxWorkers.takeIf { it >= TUNNEL_MIN_WORKERS }
         ?.coerceAtMost(APP_MAX_WORKERS)
         ?: APP_MAX_WORKERS
-    val rounded = ((requested.coerceAtLeast(TUNNEL_WORKERS_PER_GROUP) + TUNNEL_WORKERS_PER_GROUP / 2) /
-        TUNNEL_WORKERS_PER_GROUP) * TUNNEL_WORKERS_PER_GROUP
-    return rounded.coerceIn(TUNNEL_WORKERS_PER_GROUP, maximum)
+    return requested.coerceIn(TUNNEL_MIN_WORKERS, maximum)
 }
 
 internal fun reconcileTunnelWorkerCountForProfileLimit(

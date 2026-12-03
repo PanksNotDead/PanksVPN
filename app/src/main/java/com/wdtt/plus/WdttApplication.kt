@@ -25,6 +25,8 @@ class WdttApplication : Application() {
         super.onCreate()
         if (LocalBuildExtensions.initializeAuxiliaryProcess(this)) return
         DeployManager.init(this)
+        // PanksVPN: перепланировать напоминание о продлении (например, после перезагрузки).
+        runCatching { RenewalNotifier.check(this) }
 
         val settingsStore = SettingsStore(this)
 
