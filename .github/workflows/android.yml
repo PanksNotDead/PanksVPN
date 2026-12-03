@@ -74,9 +74,14 @@ jobs:
         run: |
           version="$(sed -n 's/^val appVersionName = "\([0-9]*\)"$/\1/p' app/build.gradle.kts)"
           mkdir -p out
-          for apk in $(find app/build/outputs/apk/debug -name '*.apk'); do
-            abi="$(basename "$apk" .apk | sed -e 's/^app-//' -e 's/-debug$//')"
-            cp "$apk" "out/PanksVPN-v${version}-${abi}.apk"
+          # Два приложения: client (PanksVPN) и admin (PanksVPN-Admin).
+          for flavor in client admin; do
+            name="PanksVPN"
+            [ "$flavor" = admin ] && name="PanksVPN-Admin"
+            for apk in $(find "app/build/outputs/apk/$flavor/debug" -name '*.apk'); do
+              abi="$(basename "$apk" .apk | sed -e "s/^app-$flavor-//" -e 's/-debug$//')"
+              cp "$apk" "out/${name}-v${version}-${abi}.apk"
+            done
           done
           ls -la out
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -95,7 +100,7 @@ jobs:
         run: go test ./...
 
       - name: Юнит-тесты Android
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :app:testClientDebugUnitTest
 
       - name: GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
