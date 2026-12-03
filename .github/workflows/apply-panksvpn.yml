@@ -1,0 +1,30 @@
+# Одноразовый перенос исходников PanksVPN: применяет panksvpn.patch.gz.b64
+# к main и удаляет файл патча. После применения этот workflow можно удалить.
+name: Apply PanksVPN patch
+
+on:
+  push:
+    branches: [main]
+    paths: ['panksvpn.patch.gz.b64']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          test -f panksvpn.patch.gz.b64
+          base64 -d panksvpn.patch.gz.b64 | gunzip > /tmp/panksvpn.patch
+          git rm -q panksvpn.patch.gz.b64
+          git apply --index --whitespace=nowarn /tmp/panksvpn.patch
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "PanksVPN: клиентское и админское приложения, потоки, приостановка, уведомления"
+          git push origin HEAD:main
