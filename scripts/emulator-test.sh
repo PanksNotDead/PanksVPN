@@ -93,10 +93,29 @@ echo "OK only the selected app uses the VPN"
 tap "Отключить"; wait_text 'text="Отключено"'
 no_crash "$PKG"
 echo "OK disconnect, no client crashes"
+# The admin app installs over real SSH on this disposable machine. The domain does not exist, so the installer must
+# stop at the DNS check and the app must show its reason.
+ROOTPW="t$(openssl rand -hex 8)"; echo "root:$ROOTPW" | sudo chpasswd
+command -v sshd > /dev/null || [ -x /usr/sbin/sshd ] || sudo apt-get install -y -qq openssh-server
+sudo mkdir -p /run/sshd; sudo ssh-keygen -A > /dev/null
+sudo /usr/sbin/sshd -p 2222 -o PermitRootLogin=yes -o PasswordAuthentication=yes -o UsePAM=yes -o PidFile=none -f /dev/null
+sudo systemctl stop nginx apache2 2> /dev/null || true
 adb install -r "$2"
-adb shell am start -W -n com.panksvpn.admin/com.wdtt.plus.MainActivity
-sleep 12; adb exec-out screencap -p > "$OUT/5-admin.png"
-adb shell pidof com.panksvpn.admin >/dev/null
+adb shell am start -W -n com.panksvpn.admin/.AdminActivity
+wait_text "Серверов пока нет"; adb exec-out screencap -p > "$OUT/7-admin.png"
+tap "Пользователи"; wait_text "Сначала добавьте сервер"; tap "Серверы"; wait_text "Серверов пока нет"
+tap "Установить новый сервер"; wait_text "Доступ к серверу"
+find_text() { for _ in $(seq 1 12); do ui; grep -qF "\"$1\"" "$OUT/ui.xml" && return 0; adb shell input swipe 500 1500 500 1000 300; sleep 1; done; fail "no \"$1\" on the form"; }
+fill() { find_text "$1"; tap "$1"; type_slowly "$2"; }
+fill "Название, его увидят пользователи" Test; fill "IP-адрес" 10.0.2.2
+find_text "Порт SSH"; tap "Порт SSH"; adb shell input keyevent KEYCODE_MOVE_END; for _ in 1 2 3; do adb shell input keyevent KEYCODE_DEL; done; type_slowly 2222
+fill "Пароль" "$ROOTPW"; fill "Домен" nowhere.panks-test.invalid
+find_text "Принимаю условия Let’s Encrypt, чтобы получить сертификат"; tap "Принимаю условия Let’s Encrypt, чтобы получить сертификат"
+find_text "Установить"; tap "Установить"
+wait_text "Это ваш сервер?"; wait_text "SHA256:"; adb exec-out screencap -p > "$OUT/8-key.png"
+tap "Доверять и продолжить"
+wait_text "Домен nowhere.panks-test.invalid не найден" 200; adb exec-out screencap -p > "$OUT/9-reason.png"
+if ls -d /tmp/panksvpn-* > /dev/null 2>&1; then fail "the installer left its files on the server"; fi
 no_crash "com.panksvpn.admin"
-echo "OK admin app starts"
-echo "::notice title=Emulator::VLESS, other programs' traffic, per-app routing both ways, failover in about $((i * 3)) s, disconnect and admin start passed"
+echo "OK admin app: SSH, server key question, upload, installer and its reason"
+echo "::notice title=Emulator::VLESS, per-app routing in both modes, failover in about $((i * 3)) s and the admin app's SSH installation passed"
