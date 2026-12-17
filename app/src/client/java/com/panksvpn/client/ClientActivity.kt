@@ -291,10 +291,24 @@ private fun subtitle(sub: Subscription, context: android.content.Context): Strin
     if (sub.urls.size > 1) add("источников: ${sub.urls.size}")
 }.joinToString(" · ")
 
+// Kept out of the composable: Kotlin 2.1 crashes on an exhaustive "when" inlined there in release builds.
+private fun phaseText(phase: Phase): String = when (phase) {
+    Phase.OFF -> "Отключено"
+    Phase.CONNECTING -> "Подключение…"
+    Phase.ON -> "Подключено"
+    Phase.UNSTABLE -> "Сервер не отвечает"
+}
+
+private fun phaseColor(phase: Phase): Color = when (phase) {
+    Phase.ON -> Good
+    Phase.UNSTABLE -> Warn
+    else -> Violet
+}
+
 @Composable
 private fun PowerPanel(link: ConnectionUi, node: Node?, busy: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
-    val color by animateColorAsState(when (link.phase) { Phase.ON -> Good; Phase.UNSTABLE -> Warn; else -> Violet }, label = "power")
+    val color by animateColorAsState(phaseColor(link.phase), label = "power")
     Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(176.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)).testTag("power")
             .clickable(enabled = !busy || link.phase != Phase.OFF, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
@@ -305,7 +319,7 @@ private fun PowerPanel(link: ConnectionUi, node: Node?, busy: Boolean, onClick: 
             }
         }
         Spacer(Modifier.height(16.dp))
-        Text(when (link.phase) { Phase.OFF -> "Отключено"; Phase.CONNECTING -> "Подключение…"; Phase.ON -> "Подключено"; Phase.UNSTABLE -> "Сервер не отвечает" },
+        Text(phaseText(link.phase),
             style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("status"))
         Text(link.detail.ifBlank { node?.name ?: "Сервер не выбран" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
