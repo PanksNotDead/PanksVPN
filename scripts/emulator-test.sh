@@ -69,25 +69,25 @@ open_apps() { tap "Настройки"; wait_text "Приложения чере
 close_apps() { adb shell input keyevent KEYCODE_BACK; sleep 1; ui; grep -q "Показать системные" "$OUT/ui.xml" && adb shell input keyevent KEYCODE_BACK; sleep 2
   adb shell input keyevent KEYCODE_BACK; sleep 12; wait_text 'text="Подключено"'; }
 open_apps; tap "Все, кроме выбранных"; wait_text "Поиск приложения"; tap "Поиск приложения"; adb shell input text com.android.shell
-tap_row() { python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
+tap_row() { python3 - "$OUT/ui.xml" "$1" <<'PY' | xargs adb shell input tap
 import re,sys,xml.etree.ElementTree as E
 # The same text also stands in the search field, so only the last one is the row.
-m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('text')=='com.android.shell' and 'EditText' not in n.get('class')]
+m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('text')==sys.argv[2] and 'EditText' not in n.get('class')]
 a=list(map(int,re.findall(r'\d+',m[-1].get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2)
 PY
 }
-tap "Показать системные"; sleep 2; ui; tap_row
+tap "Показать системные"; sleep 2; ui; tap_row com.android.shell
 sleep 1; adb exec-out screencap -p > "$OUT/6-apps.png"
 close_apps
 probe 1.0.0.1; if seen 1.0.0.1; then fail "an excluded app went through the VPN"; fi
 echo "OK excluded app bypasses the VPN"
-# The same app in "only selected": the list is separate, so first it is refused when empty, then chosen.
-open_apps; tap "Только выбранные"; wait_text "Поиск приложения"; tap "Поиск приложения"; adb shell input text com.android.shell
-tap "Показать системные"; sleep 2; ui; tap_row; sleep 1
-close_apps
-probe 9.9.9.9; probe 1.0.0.2; seen 1.0.0.2 || fail "a selected app did not use the VPN"
-adb shell dumpsys connectivity | grep -oE "Uids: <[^>]*>" | sort -u > "$OUT/vpn-uids.txt" || true
-grep -q "2000-2000" "$OUT/vpn-uids.txt" || { cat "$OUT/vpn-uids.txt"; fail "the VPN is not limited to the selected app"; }
+pick() { tap "Поиск приложения"; adb shell input text "$1"; tap "Показать системные"; sleep 2; ui; tap_row "$1"; sleep 1; }
+# "Only selected" with a different app chosen: the shell must stay outside.
+open_apps; tap "Только выбранные"; wait_text "Поиск приложения"; pick com.android.settings; close_apps
+probe 1.0.0.3; if seen 1.0.0.3; then fail "an app that was not selected went through the VPN"; fi
+echo "OK an app that is not selected bypasses the VPN"
+open_apps; wait_text "Поиск приложения"; pick com.android.shell; close_apps
+probe 1.0.0.2; seen 1.0.0.2 || fail "a selected app did not use the VPN"
 echo "OK only the selected app uses the VPN"
 tap "Отключить"; wait_text 'text="Отключено"'
 no_crash "$PKG"
