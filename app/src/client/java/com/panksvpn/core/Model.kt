@@ -40,11 +40,39 @@ data class Subscription(
     override fun toString(): String = "Subscription($title, sources=${urls.size}, nodes=${nodes.size})"
 }
 
+enum class AppMode { ALL, ONLY, EXCEPT }
+
+/** Which apps use the VPN. The two lists are kept apart so switching the mode loses nothing. */
+data class AppRouting(val mode: AppMode = AppMode.ALL, val only: Set<String> = emptySet(), val except: Set<String> = emptySet()) {
+    val selected: Set<String> get() = when (mode) { AppMode.ALL -> emptySet(); AppMode.ONLY -> only; AppMode.EXCEPT -> except }
+
+    fun toggle(name: String): AppRouting {
+        fun Set<String>.flip() = if (name in this) this - name else this + name
+        return when (mode) { AppMode.ALL -> this; AppMode.ONLY -> copy(only = only.flip()); AppMode.EXCEPT -> copy(except = except.flip()) }
+    }
+
+    /**
+     * The lists for Android's VPN builder: first allowed, then disallowed; at most one is filled.
+     * The VPN app itself always stays outside, otherwise its own traffic would loop.
+     */
+    fun resolve(installed: Set<String>, self: String): Pair<Set<String>, Set<String>> = when (mode) {
+        AppMode.ALL -> emptySet<String>() to setOf(self)
+        AppMode.EXCEPT -> emptySet<String>() to (except intersect installed) + self
+        AppMode.ONLY -> {
+            val allowed = (only intersect installed) - self
+            // Android reads an empty allowed list as "every app", the opposite of what was asked.
+            if (allowed.isEmpty()) throw LinkException("Выберите хотя бы одно приложение для VPN")
+            allowed to emptySet()
+        }
+    }
+}
+
 data class ClientState(
     val subscriptions: List<Subscription> = emptyList(),
     val manual: List<Node> = emptyList(),
     val selectedId: String = "",
     val autoFailover: Boolean = true,
+    val routing: AppRouting = AppRouting(),
 ) {
     val allNodes: List<Node> get() = subscriptions.flatMap { it.nodes } + manual
     val selected: Node? get() = allNodes.firstOrNull { it.id == selectedId } ?: allNodes.firstOrNull()
@@ -66,6 +94,8 @@ object StateCodec {
         .put("v", 1)
         .put("selected", state.selectedId)
         .put("failover", state.autoFailover)
+        .put("apps", JSONObject().put("mode", state.routing.mode.name)
+            .put("only", JSONArray(state.routing.only.sorted())).put("except", JSONArray(state.routing.except.sorted())))
         .put("manual", nodes(state.manual))
         .put("subs", JSONArray().also { out ->
             state.subscriptions.forEach { s ->
@@ -93,6 +123,10 @@ object StateCodec {
             manual = readNodes(root.optJSONArray("manual")),
             selectedId = root.optString("selected"),
             autoFailover = root.optBoolean("failover", true),
+            routing = root.optJSONObject("apps")?.let { a ->
+                AppRouting(AppMode.entries.firstOrNull { it.name == a.optString("mode") } ?: AppMode.ALL,
+                    strings(a.optJSONArray("only")).toSet(), strings(a.optJSONArray("except")).toSet())
+            } ?: AppRouting(),
         )
     }
 
@@ -100,6 +134,8 @@ object StateCodec {
     private fun nodes(list: List<Node>) = JSONArray(list.map { it.link })
     private fun readNodes(array: JSONArray?): List<Node> =
         (0 until (array?.length() ?: 0)).mapNotNull { ShareLink.parseNode(array!!.optString(it)) }
+
+    private fun strings(array: JSONArray?): List<String> = (0 until (array?.length() ?: 0)).map { array!!.getString(it) }
 
     private fun JSONArray?.objects(): List<JSONObject> =
         (0 until (this?.length() ?: 0)).mapNotNull { this!!.optJSONObject(it) }

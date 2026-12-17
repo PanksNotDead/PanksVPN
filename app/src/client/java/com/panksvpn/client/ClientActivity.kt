@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -91,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.panksvpn.core.AppRouting
 import com.panksvpn.core.LinkException
 import com.panksvpn.core.Node
 import com.panksvpn.core.NodeKind
@@ -161,7 +163,9 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val latency = remember { mutableStateMapOf<String, Long?>() }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var apps by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var appliedRouting by remember { mutableStateOf<AppRouting?>(null) }
     var manualInput by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmAdd by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<Node?>(null) }
@@ -180,7 +184,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
         }
     }
     fun add(text: String) = work { val done = repo.add(text); scope.launch { snackbar.showSnackbar(done) } }
-    fun connect(node: Node) = work { Connection.connect(context, node, state.failoverOrder(node)) }
+    fun connect(node: Node) = work { Connection.connect(context, node, state.failoverOrder(node), state.routing) }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val node = pending; pending = null
@@ -202,12 +206,24 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     }
     // A link opened from a browser or a message is added only after the person agrees.
     LaunchedEffect(incoming) { if (incoming != null) { confirmAdd = incoming; onIncomingHandled() } }
-    BackHandler(settings) { settings = false }
+    /** Leaving the list applies it: a running VPN is restarted with the new rules. */
+    fun leaveApps() {
+        apps = false
+        val now = repo.state.value
+        val node = now.allNodes.firstOrNull { it.id == link.nodeId }
+        if (link.phase != Phase.OFF && node != null && now.routing != appliedRouting) {
+            appliedRouting = now.routing
+            work { Connection.connect(context, node, now.failoverOrder(node), now.routing) }
+        }
+    }
+    BackHandler(settings && !apps) { settings = false }
+    BackHandler(apps) { leaveApps() }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (settings) IconButton({ settings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
-            Text(if (settings) "Настройки" else "PanksVPN", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
+            if (apps) IconButton({ leaveApps() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+            else if (settings) IconButton({ settings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+            Text(if (apps) "Приложения" else if (settings) "Настройки" else "PanksVPN", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
             if (!settings) {
                 var menu by remember { mutableStateOf(false) }
                 Box {
@@ -230,7 +246,9 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
             }
         }
     }) { inner ->
-        if (settings) SettingsScreen(Modifier.padding(inner), link.phase != Phase.OFF, state.autoFailover) { on -> work { repo.edit { it.copy(autoFailover = on) } } }
+        if (apps) AppsScreen(Modifier.padding(inner), state.routing) { next -> scope.launch { repo.edit { it.copy(routing = next) } } }
+        else if (settings) SettingsScreen(Modifier.padding(inner), link.phase != Phase.OFF, state.autoFailover, state.routing,
+            onApps = { if (link.phase != Phase.OFF) appliedRouting = state.routing; apps = true }) { on -> work { repo.edit { it.copy(autoFailover = on) } } }
         else LazyColumn(Modifier.fillMaxSize().padding(inner), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 PowerPanel(link, state.allNodes.firstOrNull { it.id == link.nodeId } ?: state.selected, busy) {
@@ -250,7 +268,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
                 if (node.id == link.nodeId && link.phase != Phase.OFF) return
                 work {
                     repo.edit { it.copy(selectedId = node.id) }
-                    if (link.phase != Phase.OFF) Connection.connect(context, node, repo.state.value.failoverOrder(node))
+                    if (link.phase != Phase.OFF) Connection.connect(context, node, repo.state.value.failoverOrder(node), repo.state.value.routing)
                 }
             }
             fun ping(nodes: List<Node>) = nodes.forEach { n -> scope.launch { latency[n.id] = repo.latency(n) } }
@@ -380,7 +398,7 @@ private fun Group(
 }
 
 @Composable
-private fun SettingsScreen(modifier: Modifier, connected: Boolean, failover: Boolean, onFailover: (Boolean) -> Unit) {
+private fun SettingsScreen(modifier: Modifier, connected: Boolean, failover: Boolean, routing: AppRouting, onApps: () -> Unit, onFailover: (Boolean) -> Unit) {
     val context = LocalContext.current
     val store = remember { SettingsStore(context) }
     val scope = rememberCoroutineScope()
@@ -398,6 +416,15 @@ private fun SettingsScreen(modifier: Modifier, connected: Boolean, failover: Boo
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp)); Switch(failover, onFailover)
+            }
+        }
+        Surface(onClick = onApps, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.testTag("apps")) {
+            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Приложения через VPN", style = MaterialTheme.typography.titleMedium)
+                    Text(routingSummary(routing), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }
         }
         Text("Доступ через VK для серверов WDTT", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))

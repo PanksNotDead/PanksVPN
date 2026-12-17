@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
+import com.panksvpn.core.AppMode
+import com.panksvpn.core.AppRouting
 import com.panksvpn.core.Node
 import com.panksvpn.core.NodeKind
 import com.wdtt.plus.SettingsStore
@@ -77,13 +79,13 @@ object Connection {
         }
     }
 
-    suspend fun connect(context: Context, node: Node, order: List<Node>) = mutex.withLock {
+    suspend fun connect(context: Context, node: Node, order: List<Node>, routing: AppRouting) = mutex.withLock {
         val app = context.applicationContext
         if (node.kind == NodeKind.XRAY) {
             stopWdtt(app)
-            XrayVpnService.start(app, order.map { it.link })
+            XrayVpnService.start(app, order.map { it.link }, routing)
         } else {
-            val intent = prepareWdtt(app, node)
+            val intent = prepareWdtt(app, node, routing)
             stopXray(app); stopWdtt(app)
             ContextCompat.startForegroundService(app, intent)
         }
@@ -94,7 +96,7 @@ object Connection {
         stopXray(app); stopWdtt(app)
     }
 
-    private suspend fun prepareWdtt(app: Context, node: Node): Intent {
+    private suspend fun prepareWdtt(app: Context, node: Node, routing: AppRouting): Intent {
         val store = SettingsStore(app)
         val parts = WdttDeepLink.validate(node.link, allowMissingHashes = true).parts
             ?: throw NeedsVkSetup("Ссылка WDTT повреждена")
@@ -108,6 +110,9 @@ object Connection {
             val account = VkAuthorizedGateway.enabled(app, store.localContinuationProfile(WDTT_PROFILE))
             throw NeedsVkSetup(if (account) "Войдите в ВК и получите хеши" else "Для анонимного режима нужны ВК-хеши")
         }
+        val installed = app.packageManager.getInstalledPackages(0).mapTo(HashSet()) { it.packageName }
+        routing.resolve(installed, app.packageName) // Same refusal of an empty list as for Xray.
+        store.replaceVpnApps(WDTT_PROFILE, routing.mode == AppMode.ONLY, routing.selected)
         wdttNode.value = node.id
         app.getSharedPreferences("panks-connection", Context.MODE_PRIVATE).edit().putString("wdtt", node.id).apply()
         TunnelManager.clearConnectionIssue()

@@ -121,5 +121,20 @@ class CoreTest {
         assertEquals(listOf(b), st.copy(autoFailover = false).failoverOrder(b))
     }
 
+    @Test fun appRouting() {
+        val installed = setOf("me", "bank", "chat")
+        assertEquals(emptySet<String>() to setOf("me"), AppRouting().resolve(installed, "me"))
+        val except = AppRouting(AppMode.EXCEPT).toggle("bank").toggle("gone")
+        assertEquals(emptySet<String>() to setOf("bank", "me"), except.resolve(installed, "me"))
+        val only = except.copy(mode = AppMode.ONLY).toggle("chat").toggle("me")
+        assertEquals(setOf("chat") to emptySet<String>(), only.resolve(installed, "me"))
+        assertEquals(setOf("bank", "gone"), only.except)
+        // An empty "only" list must never silently become "all apps".
+        assertTrue(runCatching { AppRouting(AppMode.ONLY, only = setOf("gone", "me")).resolve(installed, "me") }.exceptionOrNull() is LinkException)
+        val s = ClientState(routing = only)
+        assertEquals(only, StateCodec.decode(StateCodec.encode(s)).routing)
+        assertEquals(AppRouting(), StateCodec.decode("{\"v\":1}").routing)
+    }
+
     @Test fun linksAreNotPrinted() = assertFalse(id in ShareLink.parse(reality).toString())
 }

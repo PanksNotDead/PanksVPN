@@ -59,6 +59,50 @@ echo "OK failover after about $((i * 3)) s"
 adb shell "printf 'HEAD / HTTP/1.0\r\n\r\n' | toybox nc -w 10 1.1.1.1 80" || true
 grep -q "tcp:1.1.1.1:80" "$OUT/server-18443.log"
 wait_text 'text="Подключено"'; adb exec-out screencap -p > "$OUT/4-failover.png"
+# Per-app routing, with Android's own "shell" app as the subject: its requests are easy to trigger and to see on the server.
+probe() { adb shell "printf 'HEAD / HTTP/1.0\\r\\n\\r\\n' | toybox nc -w 10 $1 80" || true; sleep 1; }
+seen() { grep -q "tcp:$1:80" "$OUT/server-18443.log"; }
+fail() { echo "AssertionError: $1" >&2; exit 1; }
+open_apps() { tap "Настройки"; wait_text "Приложения через VPN"; tap "Приложения через VPN"; wait_text "Только выбранные"; }
+close_apps() { adb shell input keyevent KEYCODE_BACK; sleep 1; ui; grep -q "Показать системные" "$OUT/ui.xml" && adb shell input keyevent KEYCODE_BACK; sleep 2
+  adb shell input keyevent KEYCODE_BACK; sleep 12; wait_text 'text="Подключено"'; }
+open_apps; tap "Все, кроме выбранных"; wait_text "Поиск приложения"; tap "Поиск приложения"; adb shell input text com.android.shell
+tap_switch() { ui; python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
+import re,sys,xml.etree.ElementTree as E
+for n in E.parse(sys.argv[1]).iter('node'):
+    if n.get('checkable')=='true' and 'RadioButton' not in n.get('class') and 'CheckBox' not in n.get('class'):
+        a=list(map(int,re.findall(r'\d+',n.get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
+PY
+}
+tap_switch; sleep 2; ui
+# The second match is the row; the first one is the search field.
+python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
+import re,sys,xml.etree.ElementTree as E
+m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('text')=='com.android.shell' and 'EditText' not in n.get('class')]
+a=list(map(int,re.findall(r'\d+',m[-1].get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2)
+PY
+sleep 1; adb exec-out screencap -p > "$OUT/6-apps.png"
+close_apps
+probe 1.0.0.1; if seen 1.0.0.1; then fail "an excluded app went through the VPN"; fi
+echo "OK excluded app bypasses the VPN"
+# The same app in "only selected": the list is separate, so first it is refused when empty, then chosen.
+open_apps; tap "Только выбранные"; sleep 1; ui
+python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
+import re,sys,xml.etree.ElementTree as E
+m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('checkable')=='true' and 'RadioButton' not in n.get('class') and 'CheckBox' not in n.get('class')]
+a=list(map(int,re.findall(r'\d+',m[0].get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2)
+PY
+tap "Поиск приложения"; adb shell input text com.android.shell; sleep 2; ui
+python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
+import re,sys,xml.etree.ElementTree as E
+m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('text')=='com.android.shell' and 'EditText' not in n.get('class')]
+a=list(map(int,re.findall(r'\d+',m[-1].get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2)
+PY
+close_apps
+probe 9.9.9.9; probe 1.0.0.2; seen 1.0.0.2 || fail "a selected app did not use the VPN"
+adb shell dumpsys connectivity | grep -oE "Uids: <[^>]*>" | sort -u > "$OUT/vpn-uids.txt" || true
+grep -q "2000-2000" "$OUT/vpn-uids.txt" || { cat "$OUT/vpn-uids.txt"; fail "the VPN is not limited to the selected app"; }
+echo "OK only the selected app uses the VPN"
 tap "Отключить"; wait_text 'text="Отключено"'
 no_crash "$PKG"
 echo "OK disconnect, no client crashes"
@@ -68,4 +112,4 @@ sleep 12; adb exec-out screencap -p > "$OUT/5-admin.png"
 adb shell pidof com.panksvpn.admin >/dev/null
 no_crash "com.panksvpn.admin"
 echo "OK admin app starts"
-echo "::notice title=Emulator::VLESS, other programs' traffic, failover in about $((i * 3)) s, disconnect and admin start passed"
+echo "::notice title=Emulator::VLESS, other programs' traffic, per-app routing both ways, failover in about $((i * 3)) s, disconnect and admin start passed"

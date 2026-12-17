@@ -16,7 +16,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.panksvpn.core.AppMode
+import com.panksvpn.core.AppRouting
 import com.panksvpn.core.Failover
+import com.panksvpn.core.LinkException
 import com.panksvpn.core.ShareLink
 import com.panksvpn.core.XrayConfig
 import com.wdtt.plus.R
@@ -41,6 +44,7 @@ class XrayVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     @Volatile private var last = Status()
     @Volatile private var lastStartId = 0
+    @Volatile private var routing = AppRouting()
 
     private val query = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = publish(last)
@@ -60,6 +64,8 @@ class XrayVpnService : VpnService() {
             scope.launch { shutdown("", startId) }
             return START_NOT_STICKY
         }
+        routing = AppRouting(AppMode.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_MODE) } ?: AppMode.ALL,
+            intent?.getStringArrayListExtra(EXTRA_APPS).orEmpty().toSet(), intent?.getStringArrayListExtra(EXTRA_APPS).orEmpty().toSet())
         foreground(getString(R.string.status_connecting))
         val previous = session
         previous?.cancel()
@@ -83,6 +89,7 @@ class XrayVpnService : VpnService() {
             val failure = runCatching { start(node.link) }.exceptionOrNull()
             if (failure is kotlinx.coroutines.CancellationException) throw failure
             if (failure != null) Log.w(TAG, "Core start failed: ${failure.javaClass.simpleName}")
+            if (failure is LinkException) return shutdown(failure.message.orEmpty(), startId)
             if (failure is NoPermission) return shutdown(getString(R.string.error_no_permission), startId)
 
             var moved = false
@@ -132,7 +139,11 @@ class XrayVpnService : VpnService() {
             .addAddress("10.77.0.2", 30).addRoute("0.0.0.0", 0)
             .addAddress("fd77::2", 126).addRoute("::", 0)
             .addDnsServer("1.1.1.1").addDnsServer("8.8.8.8")
-            .addDisallowedApplication(packageName)
+            .apply {
+                val installed = packageManager.getInstalledPackages(0).mapTo(HashSet()) { it.packageName }
+                val (allowed, disallowed) = routing.resolve(installed, packageName)
+                allowed.forEach(::addAllowedApplication); disallowed.forEach(::addDisallowedApplication)
+            }
             .setConfigureIntent(openApp())
             .apply { if (Build.VERSION.SDK_INT >= 29) setMetered(false) }
             .establish() ?: throw NoPermission()
@@ -209,6 +220,8 @@ class XrayVpnService : VpnService() {
         private const val RECHECK_AFTER = 4
         private const val CHECK_URL = "https://www.gstatic.com/generate_204"
         private const val EXTRA_LINKS = "links"
+        private const val EXTRA_MODE = "mode"
+        private const val EXTRA_APPS = "apps"
         private const val ACTION_STOP = "com.panksvpn.STOP"
         const val STATUS = ".XRAY_STATUS"
         const val QUERY = ".XRAY_QUERY"
@@ -217,8 +230,9 @@ class XrayVpnService : VpnService() {
         const val CONNECTED = "connected"
         const val UNSTABLE = "unstable"
 
-        fun start(context: Context, links: List<String>) = ContextCompat.startForegroundService(context,
-            Intent(context, XrayVpnService::class.java).putStringArrayListExtra(EXTRA_LINKS, ArrayList(links.take(24))))
+        fun start(context: Context, links: List<String>, routing: AppRouting) = ContextCompat.startForegroundService(context,
+            Intent(context, XrayVpnService::class.java).putStringArrayListExtra(EXTRA_LINKS, ArrayList(links.take(24)))
+                .putExtra(EXTRA_MODE, routing.mode.name).putStringArrayListExtra(EXTRA_APPS, ArrayList(routing.selected)))
 
         fun stop(context: Context) { context.startService(Intent(context, XrayVpnService::class.java).setAction(ACTION_STOP)) }
 

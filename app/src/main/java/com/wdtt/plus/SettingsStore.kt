@@ -4238,6 +4238,16 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /** Replaces the whole per-app choice of a profile at once. */
+    suspend fun replaceVpnApps(profileIndex: Int, whitelist: Boolean, packages: Set<String>) {
+        dataStore.edit { prefs ->
+            val profile = profileIndex.coerceIn(0, VPN_PROFILE_COUNT - 1)
+            prefs[getProfileKey(if (whitelist) WHITELIST_APPS else BLACKLIST_APPS, profile)] =
+                sanitizeVpnRoutingPackages(packages, appContext.packageName).joinToString(",")
+            prefs[getProfileKey(IS_WHITELIST, profile)] = whitelist
+        }
+    }
+
     suspend fun toggleVpnAppSelected(
         packageName: String,
         whitelist: Boolean,
