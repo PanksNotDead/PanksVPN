@@ -291,7 +291,6 @@ private fun subtitle(sub: Subscription, context: android.content.Context): Strin
     if (sub.urls.size > 1) add("источников: ${sub.urls.size}")
 }.joinToString(" · ")
 
-// Kept out of the composable: Kotlin 2.1 crashes on an exhaustive "when" inlined there in release builds.
 private fun phaseText(phase: Phase): String = when (phase) {
     Phase.OFF -> "Отключено"
     Phase.CONNECTING -> "Подключение…"

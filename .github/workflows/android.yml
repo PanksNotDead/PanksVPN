@@ -53,7 +53,9 @@ jobs:
           scripts/ci-run.sh ./gradlew :app:testAdminDebugUnitTest --continue
       - name: Build APKs
         run: |
-          scripts/ci-run.sh ./gradlew :app:assembleClientRelease :app:assembleAdminRelease
+          # One after the other: compiling both at once exhausts the compiler's memory.
+          scripts/ci-run.sh ./gradlew :app:assembleClientRelease
+          scripts/ci-run.sh ./gradlew :app:assembleAdminRelease
           mkdir -p dist
           for role in client admin; do
             for f in app/build/outputs/apk/$role/release/*.apk; do
