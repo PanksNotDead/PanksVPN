@@ -2,6 +2,7 @@ package com.panksvpn.admin
 
 import android.content.Context
 import android.util.AtomicFile
+import android.util.Log
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
@@ -228,7 +229,13 @@ class AdminRepository private constructor(private val context: Context) {
             sftp.connect(20_000); sftp.mkdir(dir); sftp.chmod(448, dir) // 0700
             sftp.put(config.byteInputStream(), "$dir/config.env")
             files.forEach { (name, open) -> open().use { sftp.put(it, "$dir/$name") } }
-        } catch (e: com.jcraft.jsch.SftpException) { throw PanelException("Сервер не принял файлы установки") } finally { sftp.disconnect() }
+        } catch (e: com.jcraft.jsch.SftpException) {
+            Log.w(TAG, "SFTP failed, code ${e.id}", e)
+            throw PanelException("Сервер не принял файлы установки. Проверьте, есть ли место в /tmp")
+        } catch (e: JSchException) {
+            Log.w(TAG, "SFTP channel failed", e)
+            throw PanelException("На сервере выключена передача файлов по SSH (SFTP). Включите её в настройках sshd")
+        } finally { sftp.disconnect() }
         val output = InstallOutput(onStep)
         val channel = session.openChannel("exec") as ChannelExec
         // The sudo password goes through standard input: a command line is visible to every user of the server.
@@ -263,7 +270,8 @@ class AdminRepository private constructor(private val context: Context) {
             ), onStep)
             output.error?.let { throw PanelException(it) }
             output.result ?: throw PanelException("Связь с сервером прервалась. Проверьте его и повторите")
-        } catch (e: IOException) { throw PanelException("Связь с сервером прервалась во время установки") }
+        } catch (e: IOException) { Log.w(TAG, "Install failed", e); throw PanelException("Связь с сервером прервалась во время установки") }
+        catch (e: JSchException) { Log.w(TAG, "Install failed", e); throw PanelException("SSH-сервер не запустил установку") }
         finally { session.disconnect() }
 
         val subPath = "/" + UUID.randomUUID().toString().take(8) + "/"
@@ -293,7 +301,8 @@ class AdminRepository private constructor(private val context: Context) {
         try {
             val output = runInstaller(session, form, form.config(pack.url, pack.sha, "update"), mapOf("install-server.sh" to { context.assets.open("install-server.sh") }), onStep)
             output.error?.let { throw PanelException(it) }
-        } catch (e: IOException) { throw PanelException("Связь с сервером прервалась") } finally { session.disconnect() }
+        } catch (e: IOException) { throw PanelException("Связь с сервером прервалась") }
+        catch (e: JSchException) { throw PanelException("SSH-сервер не запустил обновление") } finally { session.disconnect() }
     }
 
     suspend fun rememberKey(server: Server, key: String) = edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(hostKey = key) else it }) }
@@ -304,6 +313,7 @@ class AdminRepository private constructor(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "PanksAdmin"
         @Volatile private var instance: AdminRepository? = null
         fun get(context: Context): AdminRepository = instance ?: synchronized(this) { instance ?: AdminRepository(context.applicationContext).also { instance = it } }
     }

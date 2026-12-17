@@ -13,7 +13,7 @@ JSON
 ./xray-host run -c "/tmp/server$1.json" > "$OUT/server-$1.log" 2>&1 & }
 server 18443; FIRST=$!
 server 18444; SECOND=$!
-finish() { code=$?; if [ "$code" != 0 ]; then ui; echo "Error: on screen now: $(grep -oE '(text|content-desc)="[^"]+"' "$OUT/ui.xml" | cut -d'"' -f2 | tr '\n' '|' | cut -c1-900)"; fi; adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $FIRST $SECOND 2>/dev/null || true; }
+finish() { code=$?; if [ "$code" != 0 ]; then ui; echo "Error: on screen now: $(grep -oE '(text|content-desc)="[^"]+"' "$OUT/ui.xml" | cut -d'"' -f2 | tr '\n' '|' | cut -c1-700)"; adb logcat -d -s PanksAdmin | tail -12 | cut -c1-160 | sed "s/^/Error: /"; fi; adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $FIRST $SECOND 2>/dev/null || true; }
 trap finish EXIT
 
 ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb exec-out cat /sdcard/ui.xml 2>/dev/null > "$OUT/ui.xml" || true; }
@@ -98,7 +98,7 @@ echo "OK disconnect, no client crashes"
 ROOTPW="t$(openssl rand -hex 8)"; echo "root:$ROOTPW" | sudo chpasswd
 command -v sshd > /dev/null || [ -x /usr/sbin/sshd ] || sudo apt-get install -y -qq openssh-server
 sudo mkdir -p /run/sshd; sudo ssh-keygen -A > /dev/null
-sudo /usr/sbin/sshd -p 2222 -o PermitRootLogin=yes -o PasswordAuthentication=yes -o UsePAM=yes -o PidFile=none -f /dev/null
+sudo /usr/sbin/sshd -p 2222 -o PermitRootLogin=yes -o PasswordAuthentication=yes -o UsePAM=yes -o PidFile=none -o "Subsystem=sftp internal-sftp" -f /dev/null
 sudo systemctl stop nginx apache2 2> /dev/null || true
 adb install -r "$2"
 adb shell am start -W -n com.panksvpn.admin/.AdminActivity

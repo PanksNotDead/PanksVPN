@@ -154,7 +154,11 @@ private fun AdminApp() {
             } catch (e: CancellationException) { throw e }
             catch (e: PanelException) { report = listOf(e.message.orEmpty()) }
             catch (e: UnknownHostKey) { throw e }
-            catch (_: Exception) { report = listOf("Не получилось. Проверьте интернет и попробуйте ещё раз") }
+            catch (e: Exception) {
+                // The kind of failure only: messages of libraries may contain addresses.
+                android.util.Log.w("PanksAdmin", title, e)
+                report = listOf("Не получилось: $title. Попробуйте ещё раз. Если повторится, сообщите код ${e.javaClass.simpleName}")
+            }
             finally { busy = ""; installing = null }
         }
     }
