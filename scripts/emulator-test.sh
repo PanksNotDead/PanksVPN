@@ -67,37 +67,21 @@ open_apps() { tap "Настройки"; wait_text "Приложения чере
 close_apps() { adb shell input keyevent KEYCODE_BACK; sleep 1; ui; grep -q "Показать системные" "$OUT/ui.xml" && adb shell input keyevent KEYCODE_BACK; sleep 2
   adb shell input keyevent KEYCODE_BACK; sleep 12; wait_text 'text="Подключено"'; }
 open_apps; tap "Все, кроме выбранных"; wait_text "Поиск приложения"; tap "Поиск приложения"; adb shell input text com.android.shell
-tap_switch() { ui; python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
+tap_row() { python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
 import re,sys,xml.etree.ElementTree as E
-for n in E.parse(sys.argv[1]).iter('node'):
-    if n.get('checkable')=='true' and 'RadioButton' not in n.get('class') and 'CheckBox' not in n.get('class'):
-        a=list(map(int,re.findall(r'\d+',n.get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
-PY
-}
-tap_switch; sleep 2; ui
-# The second match is the row; the first one is the search field.
-python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
-import re,sys,xml.etree.ElementTree as E
+# The same text also stands in the search field, so only the last one is the row.
 m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('text')=='com.android.shell' and 'EditText' not in n.get('class')]
 a=list(map(int,re.findall(r'\d+',m[-1].get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2)
 PY
+}
+tap "Показать системные"; sleep 2; ui; tap_row
 sleep 1; adb exec-out screencap -p > "$OUT/6-apps.png"
 close_apps
 probe 1.0.0.1; if seen 1.0.0.1; then fail "an excluded app went through the VPN"; fi
 echo "OK excluded app bypasses the VPN"
 # The same app in "only selected": the list is separate, so first it is refused when empty, then chosen.
-open_apps; tap "Только выбранные"; sleep 1; ui
-python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
-import re,sys,xml.etree.ElementTree as E
-m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('checkable')=='true' and 'RadioButton' not in n.get('class') and 'CheckBox' not in n.get('class')]
-a=list(map(int,re.findall(r'\d+',m[0].get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2)
-PY
-tap "Поиск приложения"; adb shell input text com.android.shell; sleep 2; ui
-python3 - "$OUT/ui.xml" <<'PY' | xargs adb shell input tap
-import re,sys,xml.etree.ElementTree as E
-m=[n for n in E.parse(sys.argv[1]).iter('node') if n.get('text')=='com.android.shell' and 'EditText' not in n.get('class')]
-a=list(map(int,re.findall(r'\d+',m[-1].get('bounds')))); print((a[0]+a[2])//2,(a[1]+a[3])//2)
-PY
+open_apps; tap "Только выбранные"; wait_text "Поиск приложения"; tap "Поиск приложения"; adb shell input text com.android.shell
+tap "Показать системные"; sleep 2; ui; tap_row; sleep 1
 close_apps
 probe 9.9.9.9; probe 1.0.0.2; seen 1.0.0.2 || fail "a selected app did not use the VPN"
 adb shell dumpsys connectivity | grep -oE "Uids: <[^>]*>" | sort -u > "$OUT/vpn-uids.txt" || true

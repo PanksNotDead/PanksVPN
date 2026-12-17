@@ -7,8 +7,8 @@ plugins {
 }
 
 // The embedded WDTT engine is v22; its server migration logic needs a code of at least 22.
-val appVersionName = "1.0.0"
-val appVersionCode = 10000
+val appVersionName = "1.1.0"
+val appVersionCode = 10100
 
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
@@ -104,14 +104,14 @@ android {
         create("client") {
             dimension = "role"
             applicationId = "com.panksvpn.client"
-            buildConfigField("boolean", "CLIENT_APP", "true")
+            buildConfigField("String", "HOME_ACTIVITY", "\"com.panksvpn.client.ClientActivity\"")
             manifestPlaceholders["appLabel"] = "PanksVPN"
             resValue("string", "app_package", "com.panksvpn.client")
         }
         create("admin") {
             dimension = "role"
             applicationId = "com.panksvpn.admin"
-            buildConfigField("boolean", "CLIENT_APP", "false")
+            buildConfigField("String", "HOME_ACTIVITY", "\"com.panksvpn.admin.AdminActivity\"")
             manifestPlaceholders["appLabel"] = "PanksVPN Admin"
             resValue("string", "app_package", "com.panksvpn.admin")
         }

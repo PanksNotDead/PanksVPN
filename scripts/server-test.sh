@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Runs the real installer on this disposable machine (root, systemd) and checks the result from outside.
+# Usage: server-test.sh <panel.tar.gz> <wdtt-server>
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"; D=vpn.panks.test
+fail() { echo "AssertionError: $1" >&2; sudo tail -n 40 /var/log/panksvpn-install.log >&2 || true; sudo journalctl -u x-ui -n 25 --no-pager >&2 || true; exit 1; }
+echo "127.0.0.1 $D" | sudo tee -a /etc/hosts > /dev/null
+sudo systemctl stop apache2 nginx 2> /dev/null || true
+prepare() { # mode
+  dir="$(mktemp -d)"; cp "$root/app/src/admin/assets/install-server.sh" "$root/app/src/main/assets/deploy.sh" "$dir/"; cp "$2" "$dir/wdtt-server"
+  echo '<h1>Panks stub page</h1>' > "$dir/index.html"
+  cat > "$dir/config.env" <<ENV
+MODE='$1'
+DOMAIN='$D'
+PANEL_PORT='2053'
+SUB_PORT='2096'
+WDTT_PORT='56000'
+SSH_PORT='22'
+PANEL_URL='https://example.invalid/'
+PANEL_SHA256='$(sha256sum "$3" | cut -d' ' -f1)'
+PANEL_FILE='$(realpath "$3")'
+TLS_MODE='selfsigned'
+ENV
+}
+# A damaged archive must be refused before anything is installed from it.
+prepare install "$2" "$1"; sed -i "s/^PANEL_SHA256=.*/PANEL_SHA256='$(printf '0%.0s' {1..64})'/" "$dir/config.env"; sed -i "s/^MODE=.*/MODE='update'/" "$dir/config.env"
+sudo bash "$dir/install-server.sh" | grep -q "PANKS_ERROR|Этот сервер ставили не через" || fail "update on a foreign server was not refused"
+prepare install "$2" "$1"; sudo bash "$dir/install-server.sh" | tee /tmp/install.out
+[ ! -e "$dir" ] || fail "secrets were left in $dir"
+grep -q "^PANKS_RESULT|" /tmp/install.out || fail "the installer did not finish"
+echo "OK installed"
+prepare install "$2" "$1"; sudo bash "$dir/install-server.sh" | grep -q "PANKS_ERROR|На сервере уже есть 3x-ui" || fail "a second installation was not refused"
+export PANKS_RESULT="$(grep '^PANKS_RESULT|' /tmp/install.out | cut -d'|' -f2)" PANKS_LINK_FILE=/tmp/link.txt
+(cd "$root" && ./gradlew :app:testAdminDebugUnitTest --no-build-cache --tests 'com.panksvpn.admin.*')
+[ -s /tmp/link.txt ] || fail "the test against the real panel did not run"
+echo "OK panel, users, WDTT and subscription"
+
+cat > /tmp/xc.py <<'PY'
+import json,sys,urllib.parse as u
+l=u.urlsplit(open('/tmp/link.txt').read().strip()); q=dict(u.parse_qsl(l.query))
+print(json.dumps({"inbounds":[{"port":10808,"listen":"127.0.0.1","protocol":"socks"}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":l.port,"users":[{"id":l.username,"encryption":"none","flow":q.get("flow","")}]}]},"streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":q["sni"],"fingerprint":q["fp"],"publicKey":q["pbk"],"shortId":q["sid"],"spiderX":q.get("spx","/")}}}]}))
+PY
+python3 /tmp/xc.py > /tmp/xc.json
+sudo cp /usr/local/x-ui/bin/xray-linux-amd64 /tmp/xray-client; sudo chmod 755 /tmp/xray-client
+/tmp/xray-client run -c /tmp/xc.json > /tmp/xc.log 2>&1 & XC=$!
+ok=; for _ in $(seq 1 15); do sleep 2; if curl -fsS -m 10 -x socks5h://127.0.0.1:10808 https://example.com 2> /dev/null | grep -q "Example Domain"; then ok=1; break; fi; done
+kill $XC || true; [ -n "$ok" ] || { cat /tmp/xc.log >&2; fail "no traffic through VLESS Reality"; }
+echo "OK traffic through VLESS Reality"
+curl -ksS -m 10 "https://$D/" | grep -q "Panks stub page" || fail "the stub site is not shown on 443"
+[ "$(curl -s -o /dev/null -w '%{redirect_url}' "http://$D/")" = "https://$D/" ] || fail "no redirect from http"
+echo "OK stub site"
+base="$(echo "$PANKS_RESULT" | base64 -d | python3 -c 'import json,sys;print(json.load(sys.stdin)["panelUrl"])')"
+if curl -ks "$base/" | grep -iE "sponsor|donate"; then fail "ads in the panel"; fi
+[ "$(curl -ks -o /dev/null -w '%{http_code}' "$base/sponsors")" = 404 ] || fail "the sponsor route still answers"
+prepare update "$2" "$1"; sudo bash "$dir/install-server.sh" | grep -q "^PANKS|100|Панель обновлена" || fail "update failed"
+sleep 4; [ "$(curl -ks -o /dev/null -w '%{http_code}' "$base/")" = 200 ] || fail "the panel is down after the update"
+systemctl is-active --quiet wdtt || fail "WDTT stopped"
+echo "::notice title=Server::Installer, users, WDTT access, subscription, VLESS Reality traffic, stub site and update passed on a real machine"

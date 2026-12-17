@@ -268,9 +268,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settingsStore = SettingsStore(this)
-        if (BuildConfig.CLIENT_APP) {
-            // Notifications, widgets and shortcuts of the engine open the client's own screen.
-            startActivity(Intent().setClassName(this, "com.panksvpn.client.ClientActivity")
+        if (BuildConfig.HOME_ACTIVITY.isNotEmpty()) {
+            // Notifications, widgets and shortcuts of the engine open the app's own screen.
+            startActivity(Intent().setClassName(this, BuildConfig.HOME_ACTIVITY)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             finish()
             return

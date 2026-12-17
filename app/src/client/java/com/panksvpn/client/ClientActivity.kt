@@ -66,7 +66,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,6 +92,11 @@ import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.panksvpn.core.AppRouting
+import com.panksvpn.ui.Good
+import com.panksvpn.ui.Indigo
+import com.panksvpn.ui.PanksTheme
+import com.panksvpn.ui.Violet
+import com.panksvpn.ui.Warn
 import com.panksvpn.core.LinkException
 import com.panksvpn.core.Node
 import com.panksvpn.core.NodeKind
@@ -103,24 +107,11 @@ import com.wdtt.plus.QrCaptureActivity
 import com.wdtt.plus.SettingsStore
 import com.wdtt.plus.TunnelManager
 import com.wdtt.plus.VkJoinLink
-import com.wdtt.plus.WDTTTypography
 import com.wdtt.plus.ui.VkAuthorizedSettings
 import com.wdtt.plus.vk.VkAuthorizedGateway
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
-
-private val Violet = Color(0xFFB453F7)
-private val Indigo = Color(0xFF5524F5)
-private val Good = Color(0xFF55D6A0)
-private val Warn = Color(0xFFFFB75E)
-private val Scheme = darkColorScheme(
-    primary = Color(0xFFC88BFF), onPrimary = Color(0xFF24004A), primaryContainer = Color(0xFF3A1A78), onPrimaryContainer = Color(0xFFEBDCFF),
-    secondary = Color(0xFFB7A6F5), secondaryContainer = Color(0xFF2B1D57), onSecondaryContainer = Color(0xFFE6DEFF),
-    background = Color(0xFF07040F), onBackground = Color(0xFFF1EDF9), surface = Color(0xFF120C22), onSurface = Color(0xFFF1EDF9),
-    surfaceVariant = Color(0xFF1C1433), onSurfaceVariant = Color(0xFFB5AACB), outline = Color(0xFF5A4C7C), outlineVariant = Color(0xFF2B2145),
-    error = Color(0xFFFF9C93), errorContainer = Color(0xFF5A1712), onErrorContainer = Color(0xFFFFDAD5),
-)
 
 class ClientActivity : ComponentActivity() {
     private val incoming = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -132,7 +123,7 @@ class ClientActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) incoming.value = intent?.dataString
         setContent {
-            MaterialTheme(colorScheme = Scheme, typography = WDTTTypography) {
+            PanksTheme {
                 val link by incoming.collectAsStateWithLifecycle()
                 App(link) { incoming.value = null }
             }

@@ -6,7 +6,42 @@ on:
 permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 jobs:
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27.x", cache-dependency-path: "**/go.sum" }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: panel/.nvmrc, cache: npm, cache-dependency-path: panel/frontend/package-lock.json }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - run: scripts/ci-run.sh scripts/build-panel.sh dist/x-ui-linux-amd64.tar.gz
+      - name: Panel tests
+        working-directory: panel
+        run: |
+          ../scripts/ci-run.sh go vet ./internal/web/... ./internal/sub/...
+          ../scripts/ci-run.sh go test ./internal/web ./internal/web/controller ./internal/sub ./internal/web/job
+          ../scripts/ci-run.sh go test ./internal/web/service -run 'Wdtt|Mirrors|ExternalLink'
+      - uses: actions/upload-artifact@v4
+        with: { name: panel, path: dist }
+  server:
+    needs: panel
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27.x", cache-dependency-path: "**/go.sum" }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/download-artifact@v4
+        with: { name: panel, path: dist }
+      - run: CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o /tmp/wdtt-server .
+      - run: scripts/ci-run.sh scripts/server-test.sh dist/x-ui-linux-amd64.tar.gz /tmp/wdtt-server
   build:
+    needs: panel
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -34,6 +69,14 @@ jobs:
             app/libs/libv2ray.aar
             xray-host
           key: xray-${{ hashFiles('scripts/build-xray.sh') }}
+      - uses: actions/download-artifact@v4
+        with: { name: panel, path: panel-dist }
+      - name: Panel address for the admin app
+        run: |
+          tag="v$(sed -n 's/^val appVersionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then echo "::error::Tag $GITHUB_REF_NAME does not match version $tag"; exit 1; fi
+          sha="$(sha256sum panel-dist/x-ui-linux-amd64.tar.gz | cut -d' ' -f1)"
+          printf '{"url":"https://github.com/%s/releases/download/%s/x-ui-linux-amd64.tar.gz","sha256":"%s"}\n' "$GITHUB_REPOSITORY" "$tag" "$sha" | tee app/src/admin/assets/panel.json
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
@@ -45,6 +88,8 @@ jobs:
           else echo "::warning::No signing secret: APKs use a temporary debug key and cannot update each other."; fi
       - name: Client tests
         run: scripts/ci-run.sh ./gradlew :app:testClientDebugUnitTest --tests 'com.panksvpn.*'
+      - name: Admin tests
+        run: scripts/ci-run.sh ./gradlew :app:testAdminDebugUnitTest --tests 'com.panksvpn.*'
       - name: Engine tests
         id: engine
         continue-on-error: true
@@ -96,11 +141,13 @@ jobs:
         with: { name: emulator-results, path: emulator-results }
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, emulator]
+    needs: [build, emulator, server]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v4
         with: { name: apk, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: panel, path: dist }
       - env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        run: (cd dist && sha256sum *.apk *.tar.gz > SHA256SUMS) && gh release create "$GITHUB_REF_NAME" dist/* --prerelease --repo "$GITHUB_REPOSITORY" --generate-notes

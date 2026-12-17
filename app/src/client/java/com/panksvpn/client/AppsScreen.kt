@@ -105,9 +105,9 @@ internal fun AppsScreen(modifier: Modifier, routing: AppRouting, onChange: (AppR
             item {
                 Column(Modifier.padding(top = 10.dp, bottom = 4.dp)) {
                     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), placeholder = { Text("Поиск приложения") })
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp).toggleable(system, role = Role.Switch) { system = it }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Показать системные", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(system, { system = it })
+                        Switch(system, null)
                     }
                 }
             }
