@@ -5,11 +5,13 @@ PKG=com.panksvpn.client
 ID=b831381d-6324-4d53-ad4f-8cda48b30811
 OUT="${OUT:-emulator-results}"; mkdir -p "$OUT"
 adb logcat -c
-cat > /tmp/server.json <<JSON
-{"log":{"loglevel":"info"},"inbounds":[{"listen":"0.0.0.0","port":18443,"protocol":"vless","settings":{"clients":[{"id":"$ID"}],"decryption":"none"},"streamSettings":{"network":"tcp"}}],"outbounds":[{"protocol":"freedom"}]}
+server() { cat > "/tmp/server$1.json" <<JSON
+{"log":{"loglevel":"info"},"inbounds":[{"listen":"0.0.0.0","port":$1,"protocol":"vless","settings":{"clients":[{"id":"$ID"}],"decryption":"none"},"streamSettings":{"network":"tcp"}}],"outbounds":[{"protocol":"freedom"}]}
 JSON
-./xray-host run -c /tmp/server.json > "$OUT/xray-server.log" 2>&1 & SERVER=$!
-finish() { adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $SERVER || true; }
+./xray-host run -c "/tmp/server$1.json" > "$OUT/server-$1.log" 2>&1 & }
+server 18443; FIRST=$!
+server 18444; SECOND=$!
+finish() { adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $FIRST $SECOND 2>/dev/null || true; }
 trap finish EXIT
 
 ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb exec-out cat /sdcard/ui.xml 2>/dev/null > "$OUT/ui.xml" || true; }
@@ -30,16 +32,40 @@ adb shell am start -W -n $PKG/com.panksvpn.client.ClientActivity
 wait_text "Отключено"; adb exec-out screencap -p > "$OUT/1-start.png"
 adb shell "am start -a android.intent.action.VIEW -d 'vless://$ID@10.0.2.2:18443?type=tcp#Test' $PKG"
 wait_text "Добавить подключение?"; tap "Добавить"
-wait_text "Добавленные вручную"; adb exec-out screencap -p > "$OUT/2-server.png"
+wait_text "Добавленные вручную"
+# The server added last is the selected one.
+adb shell "am start -a android.intent.action.VIEW -d 'vless://$ID@10.0.2.2:18444?type=tcp#Second' $PKG"
+wait_text "Добавить подключение?"; tap "Добавить"; wait_text "Second"; adb exec-out screencap -p > "$OUT/2-server.png"
 tap "Подключить"
 for _ in $(seq 1 10); do ui; if grep -q 'text="OK"' "$OUT/ui.xml"; then tap OK; break; fi; sleep 1; done
-wait_text "Подключено" 45; adb exec-out screencap -p > "$OUT/3-connected.png"
-grep -q "gstatic.com" "$OUT/xray-server.log"
-adb shell dumpsys connectivity | grep -q "VPN"
-# Traffic of another app must go through the server too.
-adb shell am start -a android.intent.action.VIEW -d http://example.com >/dev/null; sleep 12
-grep -q "example.com\|tcp:.*:80\|1.1.1.1:53" "$OUT/xray-server.log"
-adb shell am start -W -n $PKG/com.panksvpn.client.ClientActivity
-wait_text "Подключено"; tap "Отключить"; wait_text "Отключено"
-! adb logcat -d -b crash | grep -q "$PKG"
-echo "Emulator test passed"
+wait_text 'text="Подключено"' 45; adb exec-out screencap -p > "$OUT/3-connected.png"
+no_crash() { if adb logcat -d -b crash | grep -E "$1"; then echo "AssertionError: $1 crashed" >&2; exit 1; fi; }
+adb shell dumpsys connectivity | grep -q "VPN CONNECTED\|Transports: .*VPN"
+# The command line is not our app, so its request proves that other programs go through the server.
+if grep -q "tcp:1.1.1.1:80" "$OUT/server-18444.log"; then echo "AssertionError: unexpected early traffic" >&2; exit 1; fi
+adb shell curl -s -m 20 -o /dev/null http://1.1.1.1/
+grep -q "tcp:1.1.1.1:80" "$OUT/server-18444.log"
+echo "OK traffic of other programs"
+# The server in use dies: the app must move to the other one by itself.
+BEFORE=$(grep -c "accepted" "$OUT/server-18443.log" || true)
+kill $SECOND
+for i in $(seq 1 60); do
+  sleep 3
+  NOW=$(grep -c "accepted" "$OUT/server-18443.log" || true)
+  [ "$NOW" -gt "$BEFORE" ] && break
+  [ "$i" -lt 60 ] || { echo "AssertionError: no failover" >&2; exit 1; }
+done
+echo "OK failover after about $((i * 3)) s"
+adb shell curl -s -m 20 -o /dev/null http://1.1.1.1/
+grep -q "tcp:1.1.1.1:80" "$OUT/server-18443.log"
+wait_text 'text="Подключено"'; adb exec-out screencap -p > "$OUT/4-failover.png"
+tap "Отключить"; wait_text 'text="Отключено"'
+no_crash "$PKG"
+echo "OK disconnect, no client crashes"
+adb install -r "$2"
+adb shell am start -W -n com.panksvpn.admin/com.wdtt.plus.MainActivity
+sleep 12; adb exec-out screencap -p > "$OUT/5-admin.png"
+adb shell pidof com.panksvpn.admin >/dev/null
+no_crash "com.panksvpn.admin"
+echo "OK admin app starts"
+echo "::notice title=Emulator::VLESS, other programs' traffic, failover in about $((i * 3)) s, disconnect and admin start passed"

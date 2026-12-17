@@ -90,7 +90,7 @@ jobs:
           arch: x86_64
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: scripts/ci-run.sh scripts/emulator-test.sh dist/PanksVPN-client-x86_64.apk
+          script: scripts/ci-run.sh scripts/emulator-test.sh dist/PanksVPN-client-x86_64.apk dist/PanksVPN-admin-x86_64.apk
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: emulator-results, path: emulator-results }
