@@ -43,7 +43,7 @@ no_crash() { if adb logcat -d -b crash | grep -E "$1"; then echo "AssertionError
 adb shell dumpsys connectivity | grep -q "VPN CONNECTED\|Transports: .*VPN"
 # The command line is not our app, so its request proves that other programs go through the server.
 if grep -q "tcp:1.1.1.1:80" "$OUT/server-18444.log"; then echo "AssertionError: unexpected early traffic" >&2; exit 1; fi
-adb shell curl -s -m 20 -o /dev/null http://1.1.1.1/
+adb shell "printf 'HEAD / HTTP/1.0\r\n\r\n' | toybox nc -w 10 1.1.1.1 80" || true
 grep -q "tcp:1.1.1.1:80" "$OUT/server-18444.log"
 echo "OK traffic of other programs"
 # The server in use dies: the app must move to the other one by itself.
@@ -56,7 +56,7 @@ for i in $(seq 1 60); do
   [ "$i" -lt 60 ] || { echo "AssertionError: no failover" >&2; exit 1; }
 done
 echo "OK failover after about $((i * 3)) s"
-adb shell curl -s -m 20 -o /dev/null http://1.1.1.1/
+adb shell "printf 'HEAD / HTTP/1.0\r\n\r\n' | toybox nc -w 10 1.1.1.1 80" || true
 grep -q "tcp:1.1.1.1:80" "$OUT/server-18443.log"
 wait_text 'text="Подключено"'; adb exec-out screencap -p > "$OUT/4-failover.png"
 tap "Отключить"; wait_text 'text="Отключено"'
