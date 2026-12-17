@@ -22,14 +22,14 @@ PANEL_FILE='$(realpath "$3")'
 TLS_MODE='selfsigned'
 ENV
 }
-# A damaged archive must be refused before anything is installed from it.
-prepare install "$2" "$1"; sed -i "s/^PANEL_SHA256=.*/PANEL_SHA256='$(printf '0%.0s' {1..64})'/" "$dir/config.env"; sed -i "s/^MODE=.*/MODE='update'/" "$dir/config.env"
-sudo bash "$dir/install-server.sh" | grep -q "PANKS_ERROR|Этот сервер ставили не через" || fail "update on a foreign server was not refused"
+refused() { out="$(sudo bash "$dir/install-server.sh" || true)"; grep -q "PANKS_ERROR|$1" <<< "$out"; }
+prepare update "$2" "$1"
+refused "Этот сервер ставили не через" || fail "update on a foreign server was not refused"
 prepare install "$2" "$1"; sudo bash "$dir/install-server.sh" | tee /tmp/install.out
 [ ! -e "$dir" ] || fail "secrets were left in $dir"
 grep -q "^PANKS_RESULT|" /tmp/install.out || fail "the installer did not finish"
 echo "OK installed"
-prepare install "$2" "$1"; sudo bash "$dir/install-server.sh" | grep -q "PANKS_ERROR|На сервере уже есть 3x-ui" || fail "a second installation was not refused"
+prepare install "$2" "$1"; refused "На сервере уже есть 3x-ui" || fail "a second installation was not refused"
 export PANKS_RESULT="$(grep '^PANKS_RESULT|' /tmp/install.out | cut -d'|' -f2)" PANKS_LINK_FILE=/tmp/link.txt
 (cd "$root" && ./gradlew :app:testAdminDebugUnitTest --no-build-cache --tests 'com.panksvpn.admin.*')
 [ -s /tmp/link.txt ] || fail "the test against the real panel did not run"
@@ -50,9 +50,11 @@ curl -ksS -m 10 "https://$D/" | grep -q "Panks stub page" || fail "the stub site
 [ "$(curl -s -o /dev/null -w '%{redirect_url}' "http://$D/")" = "https://$D/" ] || fail "no redirect from http"
 echo "OK stub site"
 base="$(echo "$PANKS_RESULT" | base64 -d | python3 -c 'import json,sys;print(json.load(sys.stdin)["panelUrl"])')"
-if curl -ks "$base/" | grep -iE "sponsor|donate"; then fail "ads in the panel"; fi
+if grep -iE "sponsor|donate" <<< "$(curl -ks "$base/")"; then fail "ads in the panel"; fi
 [ "$(curl -ks -o /dev/null -w '%{http_code}' "$base/sponsors")" = 404 ] || fail "the sponsor route still answers"
-prepare update "$2" "$1"; sudo bash "$dir/install-server.sh" | grep -q "^PANKS|100|Панель обновлена" || fail "update failed"
+prepare update "$2" "$1"; sed -i "s/^PANEL_SHA256=.*/PANEL_SHA256='$(printf '0%.0s' {1..64})'/" "$dir/config.env"
+refused "Контрольная сумма панели не совпала" || fail "a damaged archive was not refused"
+prepare update "$2" "$1"; out="$(sudo bash "$dir/install-server.sh" || true)"; grep -q "^PANKS|100|Панель обновлена" <<< "$out" || fail "update failed: $out"
 sleep 4; [ "$(curl -ks -o /dev/null -w '%{http_code}' "$base/")" = 200 ] || fail "the panel is down after the update"
 systemctl is-active --quiet wdtt || fail "WDTT stopped"
 echo "::notice title=Server::Installer, users, WDTT access, subscription, VLESS Reality traffic, stub site and update passed on a real machine"
