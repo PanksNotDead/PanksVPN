@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -91,7 +92,7 @@ internal fun AppsScreen(modifier: Modifier, routing: AppRouting, onChange: (AppR
         all.orEmpty().filter { (system || !it.system || it.name in first) && (search.isBlank() || it.label.contains(search.trim(), true) || it.name.contains(search.trim(), true)) }
             .sortedByDescending { it.name in first }
     }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
             Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(vertical = 8.dp)) {

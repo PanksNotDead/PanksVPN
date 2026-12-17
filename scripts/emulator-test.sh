@@ -5,13 +5,15 @@ PKG=com.panksvpn.client
 ID=b831381d-6324-4d53-ad4f-8cda48b30811
 OUT="${OUT:-emulator-results}"; mkdir -p "$OUT"
 adb logcat -c
+# The on-screen keyboard would cover the rows that the script has to tap.
+adb shell settings put secure show_ime_with_hard_keyboard 0
 server() { cat > "/tmp/server$1.json" <<JSON
 {"log":{"loglevel":"info"},"inbounds":[{"listen":"0.0.0.0","port":$1,"protocol":"vless","settings":{"clients":[{"id":"$ID"}],"decryption":"none"},"streamSettings":{"network":"tcp"}}],"outbounds":[{"protocol":"freedom"}]}
 JSON
 ./xray-host run -c "/tmp/server$1.json" > "$OUT/server-$1.log" 2>&1 & }
 server 18443; FIRST=$!
 server 18444; SECOND=$!
-finish() { adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $FIRST $SECOND 2>/dev/null || true; }
+finish() { code=$?; if [ "$code" != 0 ]; then ui; echo "Error: on screen now: $(grep -oE '(text|content-desc)="[^"]+"' "$OUT/ui.xml" | cut -d'"' -f2 | tr '\n' '|' | cut -c1-900)"; fi; adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $FIRST $SECOND 2>/dev/null || true; }
 trap finish EXIT
 
 ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb exec-out cat /sdcard/ui.xml 2>/dev/null > "$OUT/ui.xml" || true; }
