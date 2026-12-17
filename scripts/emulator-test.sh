@@ -65,10 +65,11 @@ wait_text 'text="Подключено"'; adb exec-out screencap -p > "$OUT/4-fai
 probe() { adb shell "printf 'HEAD / HTTP/1.0\\r\\n\\r\\n' | toybox nc -w 10 $1 80" || true; sleep 1; }
 seen() { grep -q "tcp:$1:80" "$OUT/server-18443.log"; }
 fail() { echo "AssertionError: $1" >&2; exit 1; }
+type_slowly() { sleep 1; for c in $(echo "$1" | grep -o .); do adb shell input text "$c"; sleep 0.2; done; }
 open_apps() { tap "Настройки"; wait_text "Приложения через VPN"; tap "Приложения через VPN"; wait_text "Только выбранные"; }
 close_apps() { adb shell input keyevent KEYCODE_BACK; sleep 1; ui; grep -q "Показать системные" "$OUT/ui.xml" && adb shell input keyevent KEYCODE_BACK; sleep 2
   adb shell input keyevent KEYCODE_BACK; sleep 12; wait_text 'text="Подключено"'; }
-open_apps; tap "Все, кроме выбранных"; wait_text "Поиск приложения"; tap "Поиск приложения"; adb shell input text com.android.shell
+open_apps; tap "Все, кроме выбранных"; wait_text "Поиск приложения"; tap "Поиск приложения"; type_slowly com.android.shell
 tap_row() { python3 - "$OUT/ui.xml" "$1" <<'PY' | xargs adb shell input tap
 import re,sys,xml.etree.ElementTree as E
 # The same text also stands in the search field, so only the last one is the row.
@@ -81,7 +82,7 @@ sleep 1; adb exec-out screencap -p > "$OUT/6-apps.png"
 close_apps
 probe 1.0.0.1; if seen 1.0.0.1; then fail "an excluded app went through the VPN"; fi
 echo "OK excluded app bypasses the VPN"
-pick() { tap "Поиск приложения"; adb shell input text "$1"; tap "Показать системные"; sleep 2; ui; tap_row "$1"; sleep 1; }
+pick() { tap "Поиск приложения"; type_slowly "$1"; tap "Показать системные"; sleep 2; ui; tap_row "$1"; sleep 1; }
 # "Only selected" with a different app chosen: the shell must stay outside.
 open_apps; tap "Только выбранные"; wait_text "Поиск приложения"; pick com.android.settings; close_apps
 probe 1.0.0.3; if seen 1.0.0.3; then fail "an app that was not selected went through the VPN"; fi

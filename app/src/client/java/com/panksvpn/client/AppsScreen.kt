@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -105,7 +107,7 @@ internal fun AppsScreen(modifier: Modifier, routing: AppRouting, onChange: (AppR
         if (routing.mode != AppMode.ALL) {
             item {
                 Column(Modifier.padding(top = 10.dp, bottom = 4.dp)) {
-                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), placeholder = { Text("Поиск приложения") })
+                    SearchField(search) { search = it }
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp).toggleable(system, role = Role.Switch) { system = it }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Показать системные", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Switch(system, null)
@@ -128,6 +130,13 @@ internal fun AppsScreen(modifier: Modifier, routing: AppRouting, onChange: (AppR
             }
         }
     }
+}
+
+/** Owns the text and the cursor together: with a plain string quick typing can swap letters. */
+@Composable
+private fun SearchField(initial: String, onChange: (String) -> Unit) {
+    var field by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    OutlinedTextField(field, { field = it; onChange(it.text) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(18.dp), placeholder = { Text("Поиск приложения") })
 }
 
 @Composable
