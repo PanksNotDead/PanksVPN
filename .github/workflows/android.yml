@@ -155,4 +155,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: panel, path: dist }
       - env: { GH_TOKEN: "${{ github.token }}" }
-        run: (cd dist && sha256sum *.apk *.tar.gz > SHA256SUMS) && gh release create "$GITHUB_REF_NAME" dist/* --prerelease --repo "$GITHUB_REPOSITORY" --title "PanksVPN $GITHUB_REF_NAME" --notes-file RELEASE.md
+        run: |
+          (cd dist && sha256sum *.apk *.tar.gz > SHA256SUMS)
+          # The release may already exist when it was created on the website together with the tag.
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --prerelease --repo "$GITHUB_REPOSITORY" --title "PanksVPN $GITHUB_REF_NAME" --notes-file RELEASE.md
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
