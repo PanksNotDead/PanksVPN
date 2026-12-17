@@ -104,6 +104,7 @@ cmd/wdtt-load/
 
 !/docs/brand/
 /app/libs/*.aar
+!/panel/**
 /app/src/admin/assets/panel.json
 /panel/internal/web/dist/
 /dist/
