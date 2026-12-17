@@ -3,9 +3,10 @@
 # Usage: server-test.sh <panel.tar.gz> <wdtt-server>
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"; D=vpn.panks.test
-fail() { echo "AssertionError: $1" >&2; sudo tail -n 40 /var/log/panksvpn-install.log >&2 || true; sudo journalctl -u x-ui -n 25 --no-pager >&2 || true; exit 1; }
+fail() { sudo ss -ltnp >&2; echo "AssertionError: $1" >&2; sudo tail -n 40 /var/log/panksvpn-install.log >&2 || true; sudo journalctl -u x-ui -n 25 --no-pager >&2 || true; exit 1; }
 echo "127.0.0.1 $D" | sudo tee -a /etc/hosts > /dev/null
 sudo systemctl stop apache2 nginx 2> /dev/null || true
+echo "Listening before the test:"; sudo ss -ltnup
 prepare() { # mode
   dir="$(mktemp -d)"; cp "$root/app/src/admin/assets/install-server.sh" "$root/app/src/main/assets/deploy.sh" "$dir/"; cp "$2" "$dir/wdtt-server"
   echo '<h1>Panks stub page</h1>' > "$dir/index.html"

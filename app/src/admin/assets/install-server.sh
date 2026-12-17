@@ -69,7 +69,10 @@ say 3 "Проверяю сервер"
 seen=" "
 for p in 80 443 "$PANEL_PORT" "$SUB_PORT" 8443; do
     case "$seen" in *" $p "*) die "Порт $p указан дважды или занят самой установкой (80, 443 и 8443)" ;; esac; seen="$seen$p "
-    [ -z "$(ss -Hltn "sport = :$p")" ] || die "Порт $p на сервере занят другой программой"
+    if [ -n "$(ss -Hltn "sport = :$p")" ]; then
+        owner="$(ss -Hltnp "sport = :$p" | grep -oE '"[^"]+"' | head -1 | tr -d '"' || true)"
+        die "Порт $p на сервере уже занят${owner:+ программой $owner}. Нужен чистый сервер"
+    fi
 done
 [ "$PANEL_PORT" != "$SSH_PORT" ] && [ "$SUB_PORT" != "$SSH_PORT" ] || die "Порт SSH нельзя занять панелью"
 [ -z "$(ss -Hlun "sport = :$WDTT_PORT")" ] || die "UDP-порт $WDTT_PORT занят"
