@@ -105,7 +105,8 @@ adb shell am start -W -n com.panksvpn.admin/.AdminActivity
 wait_text "Серверов пока нет"; adb exec-out screencap -p > "$OUT/7-admin.png"
 tap "Пользователи"; wait_text "Сначала добавьте сервер"; tap "Серверы"; wait_text "Серверов пока нет"
 tap "Установить новый сервер"; wait_text "Доступ к серверу"
-find_text() { for _ in $(seq 1 12); do ui; grep -qF "\"$1\"" "$OUT/ui.xml" && return 0; adb shell input swipe 500 1500 500 1000 300; sleep 1; done; fail "no \"$1\" on the form"; }
+read -r W H <<< "$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')"
+find_text() { for _ in $(seq 1 12); do ui; grep -qF "\"$1\"" "$OUT/ui.xml" && return 0; adb shell input swipe $((W / 2)) $((H * 7 / 10)) $((W / 2)) $((H * 4 / 10)) 400; sleep 1; done; fail "no \"$1\" on the form"; }
 fill() { find_text "$1"; tap "$1"; type_slowly "$2"; }
 fill "Название, его увидят пользователи" Test; fill "IP-адрес" 10.0.2.2
 find_text "Порт SSH"; tap "Порт SSH"; adb shell input keyevent KEYCODE_MOVE_END; for _ in 1 2 3; do adb shell input keyevent KEYCODE_DEL; done; type_slowly 2222
