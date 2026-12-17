@@ -268,6 +268,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settingsStore = SettingsStore(this)
+        if (BuildConfig.CLIENT_APP) {
+            // Notifications, widgets and shortcuts of the engine open the client's own screen.
+            startActivity(Intent().setClassName(this, "com.panksvpn.client.ClientActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
+            return
+        }
 
         val contentView = findViewById<android.view.View>(android.R.id.content)
         contentView.viewTreeObserver.addOnPreDrawListener(

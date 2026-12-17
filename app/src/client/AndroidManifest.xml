@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Only the admin app needs these. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+
+    <application>
+        <!-- The engine's own screen only forwards to ClientActivity here. -->
+        <activity android:name="com.wdtt.plus.MainActivity" android:exported="false" tools:node="merge" tools:replace="android:exported">
+            <intent-filter tools:node="removeAll" />
+            <meta-data android:name="android.app.shortcuts" tools:node="remove" />
+        </activity>
+
+        <activity
+            android:name="com.panksvpn.client.ClientActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/tunnel_shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="panksvpn" />
+                <data android:scheme="wdtt" />
+                <data android:scheme="vless" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="com.panksvpn.client.XrayVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":xray">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="user_started_vpn" />
+        </service>
+
+        <service
+            android:name="com.panksvpn.client.RefreshJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+</manifest>

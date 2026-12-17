@@ -172,6 +172,8 @@ suspend fun fetchLatestReleaseInfo(localVersion: String? = null): AppReleaseInfo
 }
 
 private fun fetchLatestReleaseInfoWithBudget(localVersion: String?, timeoutMs: Long): AppReleaseInfo? {
+    // This is a separate app with its own key: upstream builds cannot update it.
+    if (BuildConfig.APPLICATION_ID.startsWith("com.panksvpn.")) return null
     val budget = UpdateCheckBudget(timeoutMs)
     val webRelease = fetchReleaseFromLatestWebRedirect(budget)
     val apiRelease = fetchReleaseFromLatestEndpoint(budget) ?: fetchLatestStableReleaseFromList(budget)

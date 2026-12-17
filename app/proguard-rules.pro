@@ -11,3 +11,7 @@
     <init>();
     void add(com.wireguard.crypto.Key, long, long, long);
 }
+
+# gomobile bindings are called from native code.
+-keep class go.** { *; }
+-keep class libv2ray.** { *; }

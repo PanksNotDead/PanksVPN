@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_brand">PanksVPN</string>
+    <string name="channel_vpn">Состояние VPN</string>
+    <string name="disconnect">Отключить</string>
+    <string name="status_connecting">Подключение…</string>
+    <string name="status_connecting_to">Подключение к «%1$s»</string>
+    <string name="status_connected_to">Подключено к «%1$s»</string>
+    <string name="error_bad_link">Настройки сервера повреждены. Обновите подписку.</string>
+    <string name="error_no_permission">Разрешите приложению создавать VPN и попробуйте снова.</string>
+    <string name="error_unreachable">Серверы не отвечают. Обновите подписку или выберите другой сервер.</string>
+    <string name="error_revoked">VPN отключён системой или другим приложением.</string>
+</resources>

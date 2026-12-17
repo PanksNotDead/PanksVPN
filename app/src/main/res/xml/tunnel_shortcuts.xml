@@ -5,7 +5,7 @@
         android:shortcutShortLabel="@string/shortcut_connect"
         android:shortcutLongLabel="@string/shortcut_connect_long">
         <intent android:action="com.wdtt.plus.action.CONNECT"
-            android:targetPackage="com.wdtt.plus"
+            android:targetPackage="@string/app_package"
             android:targetClass="com.wdtt.plus.TunnelControlActivity" />
     </shortcut>
     <shortcut android:shortcutId="tunnel_disconnect"
@@ -13,7 +13,7 @@
         android:shortcutShortLabel="@string/shortcut_disconnect"
         android:shortcutLongLabel="@string/shortcut_disconnect_long">
         <intent android:action="com.wdtt.plus.action.DISCONNECT"
-            android:targetPackage="com.wdtt.plus"
+            android:targetPackage="@string/app_package"
             android:targetClass="com.wdtt.plus.TunnelControlActivity" />
     </shortcut>
 </shortcuts>

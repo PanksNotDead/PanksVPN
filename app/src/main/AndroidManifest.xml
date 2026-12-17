@@ -202,7 +202,7 @@
 
         <receiver
             android:name=".VpnWidgetProvider"
-            android:label="TARVIS — подключение"
+            android:label="PanksVPN — подключение"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -215,7 +215,7 @@
 
         <receiver
             android:name=".VpnCompactWidgetProvider"
-            android:label="TARVIS — компактный виджет"
+            android:label="PanksVPN — компактный виджет"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

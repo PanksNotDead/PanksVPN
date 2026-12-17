@@ -23,6 +23,8 @@ class WdttApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The Xray service lives in its own process and must not touch the WDTT engine.
+        if (getProcessName().endsWith(":xray")) return
         if (LocalBuildExtensions.initializeAuxiliaryProcess(this)) return
         DeployManager.init(this)
 

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "TARVIS"
+rootProject.name = "PanksVPN"
 include(":app")

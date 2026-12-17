@@ -1,0 +1,229 @@
+package com.panksvpn.client
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.panksvpn.core.Failover
+import com.panksvpn.core.ShareLink
+import com.panksvpn.core.XrayConfig
+import com.wdtt.plus.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import libv2ray.CoreCallbackHandler
+import libv2ray.CoreController
+import libv2ray.Libv2ray
+
+/** Runs in the ":xray" process, so its Go runtime never shares a process with the WireGuard one. */
+class XrayVpnService : VpnService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private var session: Job? = null
+    @Volatile private var core: CoreController? = null
+    private var tun: ParcelFileDescriptor? = null
+    @Volatile private var last = Status()
+    @Volatile private var lastStartId = 0
+
+    private val query = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = publish(last)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ContextCompat.registerReceiver(this, query, IntentFilter(packageName + QUERY), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
+        val links = intent?.getStringArrayListExtra(EXTRA_LINKS).orEmpty()
+        if (intent?.action == ACTION_STOP || links.isEmpty()) {
+            session?.cancel()
+            interrupt()
+            scope.launch { shutdown("", startId) }
+            return START_NOT_STICKY
+        }
+        foreground(getString(R.string.status_connecting))
+        val previous = session
+        previous?.cancel()
+        if (previous?.isActive == false) interrupt()
+        session = scope.launch {
+            previous?.join()
+            run(links, startId)
+        }
+        return START_REDELIVER_INTENT
+    }
+
+    private suspend fun run(links: List<String>, startId: Int) {
+        val failover = Failover(links.size)
+        // Each server gets a second chance before the app gives up on the first connection.
+        var startAttempts = 0
+        var everConnected = false
+        while (scope.isActive) {
+            val node = ShareLink.parseNode(links[failover.index]) ?: return shutdown(getString(R.string.error_bad_link), startId)
+            publish(Status(CONNECTING, node.id, node.name))
+            foreground(getString(R.string.status_connecting_to, node.name))
+            val failure = runCatching { start(node.link) }.exceptionOrNull()
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            if (failure != null) Log.w(TAG, "Core start failed: ${failure.javaClass.simpleName}")
+            if (failure is NoPermission) return shutdown(getString(R.string.error_no_permission), startId)
+
+            var moved = false
+            var up = 0L; var down = 0L
+            if (failure == null) {
+                var tick = 0
+                while (scope.isActive && !moved) {
+                    if (tick % CHECK_EVERY == 0) {
+                        val ms = runCatching { core?.measureDelay(CHECK_URL) ?: -1L }.getOrDefault(-1L)
+                        if (ms >= 0) {
+                            everConnected = true; startAttempts = 0; failover.success()
+                            publish(Status(CONNECTED, node.id, node.name, ms, up, down))
+                            foreground(getString(R.string.status_connected_to, node.name))
+                        } else {
+                            publish(last.copy(state = if (last.state == CONNECTED) UNSTABLE else last.state, delay = -1))
+                            // Before the first success there is no reason to wait for three checks.
+                            if (last.state == CONNECTING) break
+                            moved = failover.failure()
+                            tick = CHECK_EVERY - RECHECK_AFTER
+                        }
+                    }
+                    delay(1_000); tick++
+                    core?.queryAllOutboundTrafficStats().orEmpty().split(';').forEach {
+                        val f = it.split(',')
+                        if (f.size == 3 && f[0] == "proxy") { val n = f[2].toLongOrNull() ?: 0; if (f[1] == "uplink") up += n else down += n }
+                    }
+                    if (last.state == CONNECTED) publish(last.copy(up = up, down = down))
+                }
+            }
+            if (!moved) {
+                startAttempts++
+                if (!everConnected && startAttempts >= links.size * 2) return shutdown(getString(R.string.error_unreachable), startId)
+                failover.failure(fatal = true)
+                delay(1_000L * startAttempts.coerceAtMost(15))
+            }
+        }
+    }
+
+    private class NoPermission : Exception()
+
+    private fun start(link: String) {
+        stopCore()
+        if (prepare(this) != null) throw NoPermission()
+        val old = tun
+        // establish() replaces the old interface in place: traffic never leaves outside the VPN while switching.
+        tun = Builder().setSession(getString(R.string.app_brand)).setMtu(XrayConfig.MTU)
+            .addAddress("10.77.0.2", 30).addRoute("0.0.0.0", 0)
+            .addAddress("fd77::2", 126).addRoute("::", 0)
+            .addDnsServer("1.1.1.1").addDnsServer("8.8.8.8")
+            .addDisallowedApplication(packageName)
+            .setConfigureIntent(openApp())
+            .apply { if (Build.VERSION.SDK_INT >= 29) setMetered(false) }
+            .establish() ?: throw NoPermission()
+        old?.close()
+        Libv2ray.initCoreEnv(filesDir.absolutePath, "")
+        val controller = Libv2ray.newCoreController(object : CoreCallbackHandler {
+            override fun startup(): Long = 0
+            override fun shutdown(): Long = 0
+            override fun onEmitStatus(code: Long, message: String?): Long = 0
+        })
+        core = controller
+        controller.startLoop(XrayConfig.build(link), tun!!.fd)
+    }
+
+    /** Stopping the core cancels a running check, which would otherwise hold the worker for seconds. */
+    private fun interrupt() { val running = core ?: return; Thread { runCatching { running.stopLoop() } }.start() }
+
+    private fun stopCore() { runCatching { core?.stopLoop() }; core = null }
+
+    private fun shutdown(message: String, startId: Int) {
+        stopCore()
+        runCatching { tun?.close() }; tun = null
+        publish(Status(message = message))
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        // A newer start command must not be killed by this older shutdown.
+        stopSelfResult(startId)
+    }
+
+    /** Another VPN app took the slot, or the user switched the VPN off in Android settings. */
+    override fun onRevoke() { session?.cancel(); interrupt(); scope.launch { shutdown(getString(R.string.error_revoked), lastStartId) } }
+
+    override fun onDestroy() {
+        unregisterReceiver(query)
+        session?.cancel()
+        stopCore()
+        runBlocking { session?.join() }
+        stopCore(); runCatching { tun?.close() }
+        if (last.state != DISCONNECTED) publish(Status())
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun publish(status: Status) {
+        last = status
+        sendBroadcast(Intent(packageName + STATUS).setPackage(packageName).putExtra("state", status.state)
+            .putExtra("node", status.nodeId).putExtra("name", status.name).putExtra("delay", status.delay)
+            .putExtra("up", status.up).putExtra("down", status.down).putExtra("message", status.message))
+    }
+
+    private fun openApp() = PendingIntent.getActivity(this, 1, Intent(this, ClientActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun foreground(text: String) {
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_vpn), NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(this, 2, Intent(this, javaClass).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_panks_status).setContentTitle(getString(R.string.app_brand)).setContentText(text)
+            .setContentIntent(openApp()).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(0, getString(R.string.disconnect), stop).build()
+        ServiceCompat.startForeground(this, NOTIFICATION, notification,
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+    }
+
+    data class Status(
+        val state: String = DISCONNECTED, val nodeId: String = "", val name: String = "",
+        val delay: Long = -1, val up: Long = 0, val down: Long = 0, val message: String = "",
+    )
+
+    companion object {
+        private const val TAG = "PanksXray"
+        private const val CHANNEL = "panks_vpn"
+        private const val NOTIFICATION = 7701
+        private const val CHECK_EVERY = 20
+        private const val RECHECK_AFTER = 4
+        private const val CHECK_URL = "https://www.gstatic.com/generate_204"
+        private const val EXTRA_LINKS = "links"
+        private const val ACTION_STOP = "com.panksvpn.STOP"
+        const val STATUS = ".XRAY_STATUS"
+        const val QUERY = ".XRAY_QUERY"
+        const val DISCONNECTED = "disconnected"
+        const val CONNECTING = "connecting"
+        const val CONNECTED = "connected"
+        const val UNSTABLE = "unstable"
+
+        fun start(context: Context, links: List<String>) = ContextCompat.startForegroundService(context,
+            Intent(context, XrayVpnService::class.java).putStringArrayListExtra(EXTRA_LINKS, ArrayList(links.take(24))))
+
+        fun stop(context: Context) { context.startService(Intent(context, XrayVpnService::class.java).setAction(ACTION_STOP)) }
+
+        fun read(intent: Intent) = Status(intent.getStringExtra("state") ?: DISCONNECTED, intent.getStringExtra("node").orEmpty(),
+            intent.getStringExtra("name").orEmpty(), intent.getLongExtra("delay", -1), intent.getLongExtra("up", 0),
+            intent.getLongExtra("down", 0), intent.getStringExtra("message").orEmpty())
+    }
+}

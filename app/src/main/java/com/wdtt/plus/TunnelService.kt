@@ -556,7 +556,7 @@ class TunnelService : Service() {
     private var foregroundNotificationAttached = false
     private var sleepWakeResultText: String? = null
     private var sleepWakeResultVisibleUntilMs = 0L
-    private var notificationProfileTitle: String = "TARVIS"
+    private var notificationProfileTitle: String = "PanksVPN"
     @Volatile private var connectionProfileIndex: Int? = null
     private var profileStateJob: Job? = null
     @Volatile private var requestedStopReason: TunnelStopReason? = null
@@ -731,7 +731,7 @@ class TunnelService : Service() {
                     releaseBackgroundConnectionLocks()
                     Log.w(
                         "TunnelService",
-                        "Android остановил интерфейс TARVIS; уступаем VPN-слот без автоматического восстановления."
+                        "Android остановил интерфейс PanksVPN; уступаем VPN-слот без автоматического восстановления."
                     )
                     stopTunnel(TunnelManager.vpnSlotYieldStopReason)
                 }
@@ -782,7 +782,7 @@ class TunnelService : Service() {
                 }
                 Log.w(
                     "TunnelService",
-                    "Android передал VPN-слот другому приложению; немедленно завершаем TARVIS."
+                    "Android передал VPN-слот другому приложению; немедленно завершаем PanksVPN."
                 )
                 stopTunnel(TunnelStopReason.VpnSlotTransferred)
                 return START_NOT_STICKY
@@ -840,8 +840,9 @@ class TunnelService : Service() {
                     rtMasqueServerBootstrap =
                         intent.getBooleanExtra("rt_masque_server_bootstrap", false),
                     rtTurnSni = intent.getStringExtra("rt_turn_sni") ?: DEFAULT_RT_TURN_SNI,
-                    captchaMode = sanitizeCaptchaMode(intent.getStringExtra("captcha_mode")),
-                    captchaSolveMethod = intent.getStringExtra("captcha_solve_method") ?: "auto",
+                    // A CAPTCHA is always shown to the person; nothing solves it for them.
+                    captchaMode = "wv",
+                    captchaSolveMethod = "manual",
                     fingerprint = intent.getStringExtra("fingerprint") ?: "firefox",
                     clientIds = intent.getStringExtra("client_ids") ?: DEFAULT_VK_CLIENT_IDS,
                     customVkCredentialsEnabled = intent.getBooleanExtra("custom_vk_credentials_enabled", false),
@@ -1518,7 +1519,7 @@ class TunnelService : Service() {
                 ?: settingsStore.activeProfile.first().coerceIn(0, 2)
             settingsStore.profileNames.collect { profileNames ->
                 val profileLabel = vpnProfileDisplayName(profile, profileNames)
-                notificationProfileTitle = "TARVIS · $profileLabel"
+                notificationProfileTitle = "PanksVPN · $profileLabel"
                 if (trustedWifiWaiting) {
                     updateTrustedWifiNotification()
                 } else if (TunnelManager.running.value && !isTunnelPaused) {
@@ -2490,7 +2491,7 @@ class TunnelService : Service() {
                 delay(300L)
                 TunnelManager.reportConnectionIssue(
                     "Доверенная сеть не применена",
-                    "Для TARVIS включён системный режим «Всегда включённый VPN». Отключите его в настройках Android, если хотите использовать сети без VPN.",
+                    "Для PanksVPN включён системный режим «Всегда включённый VPN». Отключите его в настройках Android, если хотите использовать сети без VPN.",
                     isError = false
                 )
             }
@@ -2767,7 +2768,7 @@ class TunnelService : Service() {
             }
             val params = lastStartParams ?: buildTunnelParamsFromSettings(applicationContext)
             if (params == null) {
-                val status = "Не удалось прочитать профиль VPN. Откройте TARVIS."
+                val status = "Не удалось прочитать профиль VPN. Откройте PanksVPN."
                 releaseTrustedWifiTransitionWakeLock()
                 TunnelManager.noteTrustedWifiEvent(
                     "resume_profile",
@@ -2796,7 +2797,7 @@ class TunnelService : Service() {
                 params.profileIndex,
             )
             if (refreshedParams == null) {
-                val status = "Не удалось прочитать обновлённый профиль VPN. Откройте TARVIS."
+                val status = "Не удалось прочитать обновлённый профиль VPN. Откройте PanksVPN."
                 releaseTrustedWifiTransitionWakeLock()
                 TunnelManager.noteTrustedWifiEvent(
                     "resume_profile_refresh",
@@ -3327,7 +3328,7 @@ class TunnelService : Service() {
                     }
                     return@launch
                 }
-                // Сетевое событие могло прийти во время рукопожатия TARVIS.
+                // Сетевое событие могло прийти во время рукопожатия PanksVPN.
                 // Дожидаемся PROXY_READY, чтобы не потерять новый LAN-адрес.
                 delay(1_000L)
             }
@@ -3684,7 +3685,7 @@ class TunnelService : Service() {
                 ) {
                     Log.w(
                         "TunnelService",
-                        "Внешняя остановка VPN подтверждена; TARVIS не будет повторно занимать VPN-слот."
+                        "Внешняя остановка VPN подтверждена; PanksVPN не будет повторно занимать VPN-слот."
                     )
                     stopTunnel(TunnelManager.vpnSlotYieldStopReason)
                     break
@@ -3816,7 +3817,7 @@ class TunnelService : Service() {
                                 TunnelManager.markStoppedAfterFailedRecovery()
                                 val issue = TunnelManager.connectionIssue.value
                                 showTunnelAlertNotification(
-                                    issue?.title ?: "TARVIS остановил соединение",
+                                    issue?.title ?: "PanksVPN остановил соединение",
                                     issue?.action
                                         ?: "Связь не восстановилась автоматически. Проверьте сеть и включите соединение снова."
                                 )
@@ -3888,8 +3889,8 @@ class TunnelService : Service() {
         proxyVpnCaptureObservations = 0
         TunnelManager.noteProxyCapturedByVpn()
         showTunnelAlertNotification(
-            "Прокси TARVIS остановлен",
-            "Исключите TARVIS из маршрутизации внешнего VPN, чтобы убрать цикл и вернуть интернет.",
+            "Прокси PanksVPN остановлен",
+            "Исключите PanksVPN из маршрутизации внешнего VPN, чтобы убрать цикл и вернуть интернет.",
         )
         stopTunnel(TunnelStopReason.ProxyCapturedByVpn)
     }
@@ -3969,7 +3970,7 @@ class TunnelService : Service() {
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             TUNNEL_NOTIFICATION_CHANNEL_ID,
-            "TARVIS Туннель",
+            "PanksVPN Туннель",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Уведомление о работе туннеля"
@@ -3982,7 +3983,7 @@ class TunnelService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val alertChannel = NotificationChannel(
             TUNNEL_ALERT_CHANNEL_ID,
-            "TARVIS проблемы туннеля",
+            "PanksVPN проблемы туннеля",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "Уведомления, когда VPN не смог восстановить соединение"
