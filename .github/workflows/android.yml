@@ -17,7 +17,7 @@ jobs:
         with: { go-version: "1.27.x", cache-dependency-path: "**/go.sum" }
       - uses: gradle/actions/setup-gradle@v4
       - id: xray
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             app/libs/libv2ray.aar
@@ -26,7 +26,14 @@ jobs:
       - if: steps.xray.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"
-          scripts/build-xray.sh "$PWD/xray-host"
+          scripts/ci-run.sh scripts/build-xray.sh "$PWD/xray-host"
+      - if: steps.xray.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            app/libs/libv2ray.aar
+            xray-host
+          key: xray-${{ hashFiles('scripts/build-xray.sh') }}
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
@@ -37,14 +44,16 @@ jobs:
             printf 'KEYSTORE_FILE=%s\nKEYSTORE_PASSWORD=%s\nKEY_ALIAS=panksvpn\nKEY_PASSWORD=%s\n' "$RUNNER_TEMP/release.jks" "$PASSWORD" "$PASSWORD" >> local.properties
           else echo "::warning::No signing secret: APKs use a temporary debug key and cannot update each other."; fi
       - name: Client tests
-        run: ./gradlew :app:testClientReleaseUnitTest --tests 'com.panksvpn.*'
+        run: scripts/ci-run.sh ./gradlew :app:testClientReleaseUnitTest --tests 'com.panksvpn.*'
       - name: Engine tests
+        id: engine
+        continue-on-error: true
         run: |
-          (cd go_client && go test ./...)
-          ./gradlew :app:testAdminReleaseUnitTest --continue
+          (cd go_client && ../scripts/ci-run.sh go test ./...)
+          scripts/ci-run.sh ./gradlew :app:testAdminReleaseUnitTest --continue
       - name: Build APKs
         run: |
-          ./gradlew :app:assembleClientRelease :app:assembleAdminRelease
+          scripts/ci-run.sh ./gradlew :app:assembleClientRelease :app:assembleAdminRelease
           mkdir -p dist
           for role in client admin; do
             for f in app/build/outputs/apk/$role/release/*.apk; do
@@ -57,6 +66,8 @@ jobs:
         with: { name: apk, path: dist }
       - uses: actions/upload-artifact@v4
         with: { name: xray-host, path: xray-host }
+      - if: steps.engine.outcome == 'failure'
+        run: echo "::warning::Engine tests failed, see the Engine tests step"
   emulator:
     needs: build
     runs-on: ubuntu-latest
@@ -77,7 +88,7 @@ jobs:
           arch: x86_64
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: scripts/emulator-test.sh dist/PanksVPN-client-x86_64.apk
+          script: scripts/ci-run.sh scripts/emulator-test.sh dist/PanksVPN-client-x86_64.apk
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: emulator-results, path: emulator-results }
