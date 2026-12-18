@@ -225,7 +225,8 @@ class CoreTest {
         fun geo(url: String) = java.io.File(dir, GeoData.fileName(url)).let { GeoFile(it.name, GeoData.categories(it)) }
         val rules = RoutingRules.build(profile, geo(profile.geositeUrl), geo(profile.geoipUrl))
         assertEquals("every entry of the preset exists in the real lists", 0, rules.dropped)
-        val config = JSONObject(XrayConfig.build(reality, rules))
+        // A server address nobody answers on, so traffic that should go to the server visibly does not leave directly.
+        val config = JSONObject(XrayConfig.build("vless://$id@192.0.2.1:443?type=tcp&security=none&encryption=none#Nowhere", rules))
         config.put("inbounds", org.json.JSONArray().put(JSONObject().put("tag", "socks").put("protocol", "socks").put("listen", "127.0.0.1").put("port", 10999)
             .put("settings", JSONObject().put("udp", false))
             .put("sniffing", JSONObject().put("enabled", true).put("routeOnly", true).put("destOverride", org.json.JSONArray(listOf("http", "tls"))))))
