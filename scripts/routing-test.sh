@@ -23,5 +23,5 @@ curl "${proxy[@]}" https://example.com/ && fail "a foreign site did not go to th
 sleep 1
 grep -q "ya.ru:443 .*-> direct\|yandex.ru:443 .*-> direct" "$dir/access.log" || fail "the Russian site did not use the direct route"
 grep -q "doubleclick.net:443 .*-> block" "$dir/access.log" || fail "the ad domain did not use the block route"
-grep -q "example.com:443 .*-> proxy" "$dir/access.log" || fail "the foreign site did not use the proxy route"
+grep -qE "example.com:443 .*(->|>>) proxy" "$dir/access.log" || fail "the foreign site did not use the proxy route"
 echo "::notice title=Routing::Default preset works in Xray: Russian sites direct, ads blocked, the rest through the server"
