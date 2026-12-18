@@ -58,4 +58,10 @@ refused "Контрольная сумма панели не совпала" || 
 prepare update "$2" "$1"; out="$(sudo bash "$dir/install-server.sh" || true)"; grep -q "^PANKS|100|Панель обновлена" <<< "$out" || fail "update failed: $out"
 sleep 4; [ "$(curl -ks -o /dev/null -w '%{http_code}' "$base/")" = 200 ] || fail "the panel is down after the update"
 systemctl is-active --quiet wdtt || fail "WDTT stopped"
+for unit in x-ui wdtt; do sudo grep -q GOMEMLIMIT "/etc/systemd/system/$unit.service.d/panksvpn.conf" || fail "no memory limit for $unit"; done
+grep -q '^worker_processes 1;' /etc/nginx/nginx.conf || fail "nginx still starts a worker per core"
+mem() { ps -C "$1" -o rss= | awk '{s+=$1} END {printf "%d", s/1024}'; }
+usage="x-ui $(mem x-ui) MB, xray $(ps -eo rss=,comm= | awk '$2 ~ /^xray/ {s+=$1} END {printf "%d", s/1024}') MB, WDTT $(ps -eo rss=,args= | awk '$2 ~ /wdtt/ {s+=$1} END {printf "%d", s/1024}') MB, nginx $(mem nginx) MB"
+echo "Memory: $usage"
+echo "::notice title=Server memory::$usage"
 echo "::notice title=Server::Installer, users, WDTT access, subscription, VLESS Reality traffic, stub site and update passed on a real machine"

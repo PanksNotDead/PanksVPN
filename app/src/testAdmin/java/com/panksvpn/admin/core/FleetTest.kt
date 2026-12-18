@@ -123,4 +123,18 @@ class FleetTest {
     }
 
     @Test fun stateRoundTrip() { val s = AdminState(servers, setOf("x")); assertEquals(s, AdminCodec.decode(AdminCodec.encode(s))); assertFalse("t\"" in servers[0].toString()) }
+
+    @Test fun routingPresets() {
+        assertEquals("the Russia preset is the default", RoutingPresets.RUSSIA, AdminCodec.decode("{\"servers\":[]}").routing)
+        val off = AdminState(servers, routing = ""); assertEquals("", AdminCodec.decode(AdminCodec.encode(off)).routing)
+        val link = RoutingPresets.link(RoutingPresets.RUSSIA)
+        assertTrue(link.startsWith("happ://routing/onadd/")); assertFalse('\n' in link)
+        assertEquals(RoutingPresets.RUSSIA, String(Base64.getDecoder().decode(link.removePrefix("happ://routing/onadd/"))))
+        assertEquals("", RoutingPresets.link(""))
+        assertEquals("Россия напрямую + блок рекламы", RoutingPresets.title(RoutingPresets.RUSSIA))
+        assertTrue(runCatching { RoutingPresets.normalize("not json") }.isFailure)
+        assertTrue(runCatching { RoutingPresets.normalize("{\"Name\":\"x\"}") }.isFailure)
+        assertTrue(runCatching { RoutingPresets.normalize("{\"DirectSites\":\"ru\"}") }.isFailure)
+        assertEquals("{\"DirectSites\":[\"domain:ru\"]}", RoutingPresets.normalize(" {\"DirectSites\": [\"domain:ru\"]} "))
+    }
 }

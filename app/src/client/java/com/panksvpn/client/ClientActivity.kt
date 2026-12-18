@@ -175,7 +175,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
         }
     }
     fun add(text: String) = work { val done = repo.add(text); scope.launch { snackbar.showSnackbar(done) } }
-    fun connect(node: Node) = work { Connection.connect(context, node, state.failoverOrder(node), state.routing) }
+    fun connect(node: Node) = work { Connection.connect(context, node, state) }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val node = pending; pending = null
@@ -204,7 +204,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
         val node = now.allNodes.firstOrNull { it.id == link.nodeId }
         if (link.phase != Phase.OFF && node != null && now.routing != appliedRouting) {
             appliedRouting = now.routing
-            work { Connection.connect(context, node, now.failoverOrder(node), now.routing) }
+            work { Connection.connect(context, node, now) }
         }
     }
     BackHandler(settings && !apps) { settings = false }
@@ -239,6 +239,8 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     }) { inner ->
         if (apps) AppsScreen(Modifier.padding(inner), state.routing) { next -> scope.launch { repo.edit { it.copy(routing = next) } } }
         else if (settings) SettingsScreen(Modifier.padding(inner), link.phase != Phase.OFF, state.autoFailover, state.routing,
+            serverRouting = state.serverRouting, serverRules = state.subscriptions.mapNotNull { it.routingProfile }.firstOrNull()?.let { it.name.ifBlank { "без названия" } },
+            onServerRouting = { on -> work { repo.edit { it.copy(serverRouting = on) } } },
             onApps = { if (link.phase != Phase.OFF) appliedRouting = state.routing; apps = true }) { on -> work { repo.edit { it.copy(autoFailover = on) } } }
         else LazyColumn(Modifier.fillMaxSize().padding(inner), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -259,7 +261,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
                 if (node.id == link.nodeId && link.phase != Phase.OFF) return
                 work {
                     repo.edit { it.copy(selectedId = node.id) }
-                    if (link.phase != Phase.OFF) Connection.connect(context, node, repo.state.value.failoverOrder(node), repo.state.value.routing)
+                    if (link.phase != Phase.OFF) Connection.connect(context, node, repo.state.value)
                 }
             }
             fun ping(nodes: List<Node>) = nodes.forEach { n -> scope.launch { latency[n.id] = repo.latency(n) } }
@@ -375,9 +377,9 @@ private fun Group(
                         Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                         Text(if (node.kind == NodeKind.WDTT) "WDTT через VK" else node.protocol.uppercase(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (node.id in latency) latency[node.id].let { ms ->
-                        Text(when { ms == null -> "после подключения"; ms < 0 -> "нет ответа"; else -> "$ms мс" },
-                            style = MaterialTheme.typography.bodySmall, color = when { ms == null -> MaterialTheme.colorScheme.onSurfaceVariant; ms < 0 -> MaterialTheme.colorScheme.error; ms > 300 -> Warn; else -> Good })
+                    latencyLabel(node, active, link, latency)?.let { (text, ms) ->
+                        Text(text, style = MaterialTheme.typography.bodySmall, color = when {
+                            ms == null -> MaterialTheme.colorScheme.onSurfaceVariant; ms < 0 -> MaterialTheme.colorScheme.error; ms > 300 -> Warn; else -> Good })
                     }
                     onDeleteNode?.let { IconButton({ it(node) }, enabled = !active) { Icon(Icons.Filled.Delete, "Удалить сервер") } }
                 }
@@ -388,8 +390,29 @@ private fun Group(
         confirmButton = { Button({ confirm = false; onDelete?.invoke() }) { Text("Удалить") } }, dismissButton = { TextButton({ confirm = false }) { Text("Отмена") } })
 }
 
+/**
+ * The connected server shows the delay measured inside the tunnel. WDTT has no
+ * other honest number: its UDP port ignores strangers and the app itself bypasses
+ * the WDTT tunnel, so it is measured from the engine's WireGuard handshakes.
+ */
+internal fun latencyLabel(node: Node, active: Boolean, link: ConnectionUi, latency: Map<String, Long?>): Pair<String, Long?>? {
+    if (active && link.phase != Phase.OFF && link.delay >= 0) return "${link.delay} мс" to link.delay
+    if (node.kind == NodeKind.WDTT) return when {
+        active && link.phase != Phase.OFF -> "измеряю…" to null
+        node.id in latency -> "при подключении" to null
+        else -> null
+    }
+    if (node.id !in latency) return null
+    val ms = latency[node.id]
+    return when { ms == null || ms < 0 -> "нет ответа" to -1L; else -> "$ms мс" to ms }
+}
+
 @Composable
-private fun SettingsScreen(modifier: Modifier, connected: Boolean, failover: Boolean, routing: AppRouting, onApps: () -> Unit, onFailover: (Boolean) -> Unit) {
+private fun SettingsScreen(
+    modifier: Modifier, connected: Boolean, failover: Boolean, routing: AppRouting,
+    serverRouting: Boolean, serverRules: String?, onServerRouting: (Boolean) -> Unit,
+    onApps: () -> Unit, onFailover: (Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val store = remember { SettingsStore(context) }
     val scope = rememberCoroutineScope()
@@ -407,6 +430,18 @@ private fun SettingsScreen(modifier: Modifier, connected: Boolean, failover: Boo
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp)); Switch(failover, onFailover)
+            }
+        }
+        Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp)) {
+            Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Правила маршрутизации с сервера", style = MaterialTheme.typography.titleMedium)
+                    Text(when {
+                        serverRules == null -> "Сервер пока не прислал правил. Они загрузятся вместе с подпиской."
+                        else -> "Профиль «$serverRules»: какие сайты открывать напрямую, через VPN или блокировать. Обновляется вместе с подпиской. Действует для VLESS и других протоколов Xray после переподключения."
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp)); Switch(serverRouting, onServerRouting, modifier = Modifier.testTag("server-routing"))
             }
         }
         Surface(onClick = onApps, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.testTag("apps")) {

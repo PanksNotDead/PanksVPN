@@ -12,6 +12,8 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.system.Os
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -20,6 +22,7 @@ import com.panksvpn.core.AppMode
 import com.panksvpn.core.AppRouting
 import com.panksvpn.core.Failover
 import com.panksvpn.core.LinkException
+import com.panksvpn.core.RoutingRules
 import com.panksvpn.core.ShareLink
 import com.panksvpn.core.XrayConfig
 import com.wdtt.plus.R
@@ -40,17 +43,21 @@ import libv2ray.Libv2ray
 class XrayVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private var session: Job? = null
+    private val power by lazy { getSystemService(PowerManager::class.java) }
     @Volatile private var core: CoreController? = null
     private var tun: ParcelFileDescriptor? = null
     @Volatile private var last = Status()
     @Volatile private var lastStartId = 0
     @Volatile private var routing = AppRouting()
+    @Volatile private var rules: RoutingRules.Result? = null
 
     private val query = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = publish(last)
     }
 
     override fun onCreate() {
+        // Read by the Go runtime when the core library loads, so it must be set before the first Libv2ray call.
+        runCatching { Os.setenv("GOMEMLIMIT", "96MiB", false); Os.setenv("GOGC", "60", false) }
         super.onCreate()
         ContextCompat.registerReceiver(this, query, IntentFilter(packageName + QUERY), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
@@ -66,6 +73,7 @@ class XrayVpnService : VpnService() {
         }
         routing = AppRouting(AppMode.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_MODE) } ?: AppMode.ALL,
             intent?.getStringArrayListExtra(EXTRA_APPS).orEmpty().toSet(), intent?.getStringArrayListExtra(EXTRA_APPS).orEmpty().toSet())
+        rules = RoutingRules.Result.fromJson(intent?.getStringExtra(EXTRA_RULES))
         foreground(getString(R.string.status_connecting))
         val previous = session
         previous?.cancel()
@@ -112,11 +120,13 @@ class XrayVpnService : VpnService() {
                         }
                     }
                     delay(1_000); tick++
+                    // Nobody sees the counters with the screen off; the core keeps them, so nothing is lost.
+                    if (!power.isInteractive && tick % IDLE_STATS_EVERY != 0) continue
                     core?.queryAllOutboundTrafficStats().orEmpty().split(';').forEach {
                         val f = it.split(',')
                         if (f.size == 3 && f[0] == "proxy") { val n = f[2].toLongOrNull() ?: 0; if (f[1] == "uplink") up += n else down += n }
                     }
-                    if (last.state == CONNECTED) publish(last.copy(up = up, down = down))
+                    if (last.state == CONNECTED && power.isInteractive) publish(last.copy(up = up, down = down))
                 }
             }
             if (!moved) {
@@ -155,7 +165,16 @@ class XrayVpnService : VpnService() {
             override fun onEmitStatus(code: Long, message: String?): Long = 0
         })
         core = controller
-        controller.startLoop(XrayConfig.build(link), tun!!.fd)
+        val custom = rules
+        try {
+            controller.startLoop(XrayConfig.build(link, custom), tun!!.fd)
+        } catch (e: Exception) {
+            if (custom == null) throw e
+            // Broken rules must not take the connection down: connect without them.
+            Log.w(TAG, "Core rejected the routing rules, connecting without them: ${e.message?.take(200)}")
+            rules = null
+            controller.startLoop(XrayConfig.build(link), tun!!.fd)
+        }
     }
 
     /** Stopping the core cancels a running check, which would otherwise hold the worker for seconds. */
@@ -218,10 +237,12 @@ class XrayVpnService : VpnService() {
         private const val NOTIFICATION = 7701
         private const val CHECK_EVERY = 20
         private const val RECHECK_AFTER = 4
+        private const val IDLE_STATS_EVERY = 30
         private const val CHECK_URL = "https://www.gstatic.com/generate_204"
         private const val EXTRA_LINKS = "links"
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_APPS = "apps"
+        private const val EXTRA_RULES = "rules"
         private const val ACTION_STOP = "com.panksvpn.STOP"
         const val STATUS = ".XRAY_STATUS"
         const val QUERY = ".XRAY_QUERY"
@@ -230,9 +251,10 @@ class XrayVpnService : VpnService() {
         const val CONNECTED = "connected"
         const val UNSTABLE = "unstable"
 
-        fun start(context: Context, links: List<String>, routing: AppRouting) = ContextCompat.startForegroundService(context,
+        fun start(context: Context, links: List<String>, routing: AppRouting, rules: RoutingRules.Result? = null) = ContextCompat.startForegroundService(context,
             Intent(context, XrayVpnService::class.java).putStringArrayListExtra(EXTRA_LINKS, ArrayList(links.take(24)))
-                .putExtra(EXTRA_MODE, routing.mode.name).putStringArrayListExtra(EXTRA_APPS, ArrayList(routing.selected)))
+                .putExtra(EXTRA_MODE, routing.mode.name).putStringArrayListExtra(EXTRA_APPS, ArrayList(routing.selected))
+                .putExtra(EXTRA_RULES, rules?.toJson()))
 
         fun stop(context: Context) { context.startService(Intent(context, XrayVpnService::class.java).setAction(ACTION_STOP)) }
 

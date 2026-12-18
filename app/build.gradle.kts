@@ -7,8 +7,8 @@ plugins {
 }
 
 // The embedded WDTT engine is v22; its server migration logic needs a code of at least 22.
-val appVersionName = "1.1.0"
-val appVersionCode = 10100
+val appVersionName = "1.2.0"
+val appVersionCode = 10200
 
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")

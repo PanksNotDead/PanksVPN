@@ -29,10 +29,10 @@ data class User(
     fun expired(now: Long) = expiry in 1..now
 }
 
-data class AdminState(val servers: List<Server> = emptyList(), val deleted: Set<String> = emptySet())
+data class AdminState(val servers: List<Server> = emptyList(), val deleted: Set<String> = emptySet(), val routing: String = RoutingPresets.RUSSIA)
 
 object AdminCodec {
-    fun encode(s: AdminState): String = JSONObject().put("v", 1).put("deleted", JSONArray(s.deleted.sorted()))
+    fun encode(s: AdminState): String = JSONObject().put("v", 1).put("deleted", JSONArray(s.deleted.sorted())).put("routing", s.routing)
         .put("servers", JSONArray(s.servers.map { x ->
             JSONObject().put("id", x.id).put("name", x.name).put("url", x.panelUrl).put("token", x.token).put("sub", x.subBase)
                 .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert)
@@ -42,7 +42,7 @@ object AdminCodec {
         AdminState(PanelApi.objects(root.optJSONArray("servers")).map { x ->
             Server(x.getString("id"), x.optString("name"), x.getString("url"), x.getString("token"), x.optString("sub"), x.optString("user"), x.optString("pass"),
                 x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"))
-        }, PanelApi.strings(root.optJSONArray("deleted")).toSet())
+        }, PanelApi.strings(root.optJSONArray("deleted")).toSet(), if (root.has("routing")) root.optString("routing") else RoutingPresets.RUSSIA)
     }
 }
 

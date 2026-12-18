@@ -46,6 +46,13 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="user_started_vpn" />
         </service>
 
+        <receiver android:name="com.panksvpn.client.ExpiryReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name="com.panksvpn.client.RefreshJobService"
             android:exported="true"

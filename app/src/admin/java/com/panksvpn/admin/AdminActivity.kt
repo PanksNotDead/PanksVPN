@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -101,6 +104,7 @@ import com.panksvpn.admin.core.Fleet
 import com.panksvpn.admin.core.InstallForm
 import com.panksvpn.admin.core.PanelException
 import com.panksvpn.admin.core.Server
+import com.panksvpn.admin.core.RoutingPresets
 import com.panksvpn.admin.core.SyncReport
 import com.panksvpn.admin.core.User
 import com.panksvpn.ui.Good
@@ -204,7 +208,9 @@ private fun AdminApp() {
     }) { inner ->
         val modifier = Modifier.padding(inner)
         when (page) {
-            Page.SERVERS -> ServersPage(modifier, state.servers, live, broken, busy.isEmpty(), onInstall = { page = Page.INSTALL }, onExisting = { page = Page.EXISTING },
+            Page.SERVERS -> ServersPage(modifier, state.servers, live, broken, busy.isEmpty(), state.routing,
+                onRouting = { json -> work("Правила маршрутизации", "Правила отправлены на серверы. Клиенты получат их при обновлении подписки") { SyncReport(0, repo.applyRouting(json)) } },
+                onInstall = { page = Page.INSTALL }, onExisting = { page = Page.EXISTING },
                 onRestart = { s, panel -> work("Перезапуск", "Перезапущено") { repo.restart(s, panel); delay(3_000); repo.refresh() } },
                 onUpdate = { s, password -> withKey("Обновление панели", "Панель обновлена", s.hostKey) { key -> repo.updatePanel(s, password, key) { p, t -> installing = p to t }; repo.rememberKey(s, key) } },
                 onRemove = { s -> work("Удаление", "Сервер убран из приложения") { repo.removeServer(s.id) } })
@@ -260,9 +266,11 @@ private fun Field(label: String, value: String, modifier: Modifier = Modifier, s
 
 @Composable
 private fun ServersPage(
-    modifier: Modifier, servers: List<Server>, live: Map<String, Live>, broken: Boolean, idle: Boolean, onInstall: () -> Unit, onExisting: () -> Unit,
+    modifier: Modifier, servers: List<Server>, live: Map<String, Live>, broken: Boolean, idle: Boolean, routing: String, onRouting: (String) -> Unit,
+    onInstall: () -> Unit, onExisting: () -> Unit,
     onRestart: (Server, Boolean) -> Unit, onUpdate: (Server, String) -> Unit, onRemove: (Server) -> Unit,
 ) {
+    var editRouting by remember { mutableStateOf(false) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (broken) item { Card { Text("Сохранённые серверы не удалось прочитать. Добавьте их заново.") } }
         if (servers.isNotEmpty()) item {
@@ -274,12 +282,47 @@ private fun ServersPage(
             }
         }
         items(servers, key = { it.id }) { ServerCard(it, live[it.id], idle, onRestart, onUpdate, onRemove) }
+        if (servers.isNotEmpty()) item {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Маршрутизация у клиентов", style = MaterialTheme.typography.titleMedium)
+                        Hint(RoutingPresets.title(routing) + ". Сервер отдаёт правила вместе с подпиской, PanksVPN и Happ применяют их сами.")
+                    }
+                    TextButton({ editRouting = true }, enabled = idle) { Text("Изменить") }
+                }
+            }
+        }
         item {
             if (servers.isEmpty()) Card { Text("Серверов пока нет", style = MaterialTheme.typography.titleMedium); Hint("Приложение само установит 3x-ui, WDTT, сертификат и сайт-заглушку на чистый сервер. Главного сервера не будет: каждый раздаёт подписку и знает об остальных.", Modifier.padding(top = 4.dp)) }
             Button(onInstall, Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp), enabled = idle) { Icon(Icons.Filled.Add, null); Spacer(Modifier.width(8.dp)); Text("Установить новый сервер") }
             TextButton(onExisting, Modifier.fillMaxWidth(), enabled = idle) { Text("Добавить существующую панель 3x-ui") }
         }
     }
+    if (editRouting) RoutingDialog(routing, { editRouting = false }) { editRouting = false; onRouting(it) }
+}
+
+@Composable
+private fun RoutingDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    val custom = current.isNotBlank() && current != RoutingPresets.RUSSIA
+    var choice by remember { mutableStateOf(when { current.isBlank() -> 1; custom -> 2; else -> 0 }) }
+    var text by remember { mutableStateOf(if (custom) current else "") }
+    AlertDialog(onDismiss, title = { Text("Правила маршрутизации") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("Россия напрямую + блок рекламы" to "Российские сайты и адреса открываются напрямую, реклама блокируется, остальное через VPN.",
+                "Всё через VPN" to "Правил нет, весь трафик идёт через сервер.",
+                "Свой профиль Happ" to "Вставьте JSON-профиль маршрутизации в формате Happ.").forEachIndexed { index, (title, hint) ->
+                Row(Modifier.fillMaxWidth().selectable(choice == index, role = Role.RadioButton) { choice = index }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(choice == index, null)
+                    Column(Modifier.padding(start = 10.dp)) { Text(title); Hint(hint) }
+                }
+            }
+            if (choice == 2) OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), label = { Text("JSON профиля") },
+                shape = RoundedCornerShape(16.dp), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii))
+        }
+    }, confirmButton = {
+        Button({ onSave(when (choice) { 0 -> RoutingPresets.RUSSIA; 1 -> ""; else -> text }) }, enabled = choice != 2 || text.isNotBlank()) { Text("Отправить на серверы") }
+    }, dismissButton = { TextButton(onDismiss) { Text("Отмена") } })
 }
 
 @Composable

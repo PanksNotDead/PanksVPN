@@ -413,6 +413,7 @@ func (d *Dispatcher) readLoop() {
 
 		d.clientAddr.Store(&addr)
 		d.stats.TotalBytesUp.Add(int64(n))
+		noteHandshakeSent(pkt)
 
 		if d.usesUplink() && d.uplinkBulk != nil && n > 160 {
 			// Read and dispatch ACKs even while bulk pacing is waiting. Blocking
@@ -541,6 +542,7 @@ func (d *Dispatcher) writeLoop() {
 			return
 		case pkt := <-d.ReturnCh:
 			d.downlinkOrder.observe(pkt)
+			noteHandshakeAnswered(pkt)
 			addrPtr := d.clientAddr.Load()
 			if addrPtr == nil {
 				putPktBuf(pkt)

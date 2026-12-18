@@ -1214,6 +1214,8 @@ object TunnelManager {
     val proxyReadyAddresses = MutableStateFlow<List<String>>(emptyList())
     val connectionIssue = MutableStateFlow<ConnectionIssue?>(null)
     val trafficStatus = MutableStateFlow<ClientTrafficStatus?>(null)
+    /** Last WireGuard handshake round trip through the whole WDTT path, in ms. */
+    val handshakeRttMs = MutableStateFlow<Long?>(null)
     val vpnSlotYieldRequested = MutableStateFlow(false)
     @Volatile
     internal var vpnSlotYieldStopReason = TunnelStopReason.VpnStoppedExternally
@@ -2382,11 +2384,16 @@ object TunnelManager {
 
             try {
                 var lastResetTime = System.currentTimeMillis()
+                handshakeRttMs.value = null
 
                 reader.forEachLine { line ->
                     // Output buffered by a process that has just been replaced must
                     // not poison the recovery state of the new transport generation.
                     if (!isActive || process !== observedProcess) return@forEachLine
+                    if (line.startsWith("WG_RTT|")) {
+                        line.substringAfter('|').trim().toLongOrNull()?.let { handshakeRttMs.value = it }
+                        return@forEachLine
+                    }
                     if (line.startsWith("TEAMS_READY|")) {
                         val group = parseTeamsReadyGroup(line) ?: return@forEachLine
                         val resolved = teamsIssues.remove(group)

@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import com.panksvpn.core.AppMode
 import com.panksvpn.core.AppRouting
+import com.panksvpn.core.ClientState
 import com.panksvpn.core.Node
 import com.panksvpn.core.NodeKind
 import com.wdtt.plus.SettingsStore
@@ -21,7 +22,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -54,7 +57,7 @@ object Connection {
         app.sendBroadcast(Intent(app.packageName + XrayVpnService.QUERY).setPackage(app.packageName))
     }
 
-    private val wdtt: Flow<ConnectionUi> = combine(
+    private val wdttBase: Flow<ConnectionUi> = combine(
         TunnelManager.running, TunnelManager.transition, TunnelManager.vpnInterfaceUp, TunnelManager.activeWorkers, TunnelManager.connectionIssue,
     ) { running, transition, up, workers, issue ->
         val phase = when {
@@ -65,6 +68,10 @@ object Connection {
         }
         ConnectionUi(phase, detail = if (phase == Phase.ON) "WDTT, каналов: $workers" else "",
             error = if (phase == Phase.OFF) issue?.let { "${it.title}. ${it.action}" }.orEmpty() else "")
+    }
+
+    private val wdtt: Flow<ConnectionUi> = combine(wdttBase, TunnelManager.handshakeRttMs) { w, rtt ->
+        if (w.phase == Phase.ON && rtt != null) w.copy(delay = rtt) else w
     }
 
     val ui: Flow<ConnectionUi> = combine(wdtt, xray, wdttNode) { w, x, node ->
@@ -79,11 +86,13 @@ object Connection {
         }
     }
 
-    suspend fun connect(context: Context, node: Node, order: List<Node>, routing: AppRouting) = mutex.withLock {
+    suspend fun connect(context: Context, node: Node, state: ClientState) = mutex.withLock {
         val app = context.applicationContext
+        val routing = state.routing
         if (node.kind == NodeKind.XRAY) {
+            val rules = withContext(Dispatchers.IO) { GeoStore(app).rules(state.routingFor(node)) }
             stopWdtt(app)
-            XrayVpnService.start(app, order.map { it.link }, routing)
+            XrayVpnService.start(app, state.failoverOrder(node).map { it.link }, routing, rules)
         } else {
             val intent = prepareWdtt(app, node, routing)
             stopXray(app); stopWdtt(app)

@@ -88,9 +88,23 @@ class PanelApi(private val http: PanelHttp) {
     fun restartPanel() { post("/setting/restartPanel") }
     fun settings(): JSONObject = post("/setting/all") as? JSONObject ?: throw PanelException("Панель не отдала настройки")
 
-    /** First configuration after installation: subscriptions over HTTPS and one VLESS Reality connection on 443. */
-    fun configure(domain: String, name: String, cert: String, subPort: Int, subPath: String, shortId: String) {
+    /** Hands the routing profile to clients through the subscription. Returns false when it was already set. */
+    fun setRouting(routing: String): Boolean {
+        val link = RoutingPresets.link(routing)
         val settings = settings()
+        if (settings.optString("subRoutingRules") == link && settings.optBoolean("subEnableRouting") == link.isNotEmpty()) return false
+        settings.put("subEnableRouting", link.isNotEmpty()).put("subRoutingRules", link)
+        post("/setting/update", settings)
+        // The subscription server reads these settings when it starts.
+        restartPanel()
+        return true
+    }
+
+    /** First configuration after installation: subscriptions over HTTPS and one VLESS Reality connection on 443. */
+    fun configure(domain: String, name: String, cert: String, subPort: Int, subPath: String, shortId: String, routing: String = "") {
+        val settings = settings()
+        val link = RoutingPresets.link(routing)
+        settings.put("subEnableRouting", link.isNotEmpty()).put("subRoutingRules", link)
         settings.put("subEnable", true).put("subPort", subPort).put("subPath", subPath).put("subDomain", "").put("subListen", "")
             .put("subCertFile", "$cert/fullchain.pem").put("subKeyFile", "$cert/privkey.pem").put("subTitle", "PanksVPN").put("subUpdates", 6)
         post("/setting/update", settings)

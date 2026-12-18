@@ -90,6 +90,7 @@ class ClientRepository private constructor(private val context: Context) {
             if (result.nodes.isEmpty()) throw LinkException("Не удалось загрузить подписку. ${result.error}")
             edit { s -> s.copy(subscriptions = s.subscriptions.filter { it.id != result.id } + result,
                 selectedId = if (s.selected == null) result.nodes.first().id else s.selectedId) }
+            afterRefresh()
             return "Добавлена подписка «${result.title}», серверов: ${result.nodes.size}"
         }
         val nodes = lines.mapNotNull(ShareLink::parseNode)
@@ -105,13 +106,21 @@ class ClientRepository private constructor(private val context: Context) {
         load()
         val now = System.currentTimeMillis()
         val targets = current.value.subscriptions.filter { (id == null || it.id == id) && (!onlyStale || it.isStale(now)) }
-        if (targets.isEmpty()) return
+        if (targets.isEmpty()) { afterRefresh(); return }
         val results = coroutineScope { targets.map { async(Dispatchers.IO) { updater.update(it) } }.awaitAll() }.associateBy { it.id }
         edit { s -> s.copy(subscriptions = s.subscriptions.map { results[it.id] ?: it }) }
+        afterRefresh()
     }
 
-    suspend fun remove(subscriptionId: String? = null, nodeId: String? = null) = edit { s ->
-        s.copy(subscriptions = s.subscriptions.filter { it.id != subscriptionId }, manual = s.manual.filter { it.id != nodeId })
+    /** Geo lists for the servers' routing rules and the expiry reminders follow every refresh. */
+    private suspend fun afterRefresh() = withContext(Dispatchers.IO) {
+        runCatching { GeoStore(context).update(current.value, client) }
+        runCatching { ExpiryReminders.schedule(context, current.value) }
+    }
+
+    suspend fun remove(subscriptionId: String? = null, nodeId: String? = null) {
+        edit { s -> s.copy(subscriptions = s.subscriptions.filter { it.id != subscriptionId }, manual = s.manual.filter { it.id != nodeId }) }
+        if (subscriptionId != null) afterRefresh()
     }
 
     private val deviceId: String by lazy {

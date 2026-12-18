@@ -137,4 +137,99 @@ class CoreTest {
     }
 
     @Test fun linksAreNotPrinted() = assertFalse(id in ShareLink.parse(reality).toString())
+
+    private fun geo(vararg names: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        names.forEach { name ->
+            val code = name.toByteArray()
+            val entry = byteArrayOf(0x0A, code.size.toByte()) + code + byteArrayOf(0x12, 0x03, 0x08, 0x02, 0x00)
+            out.write(0x0A); out.write(entry.size); out.write(entry)
+        }
+        return out.toByteArray()
+    }
+
+    private val happ = """{"Name":"RU","GlobalProxy":"true","RouteOrder":"block-direct-proxy","DomainStrategy":"IPIfNonMatch",
+        "DirectSites":["geosite:category-ru","domain:ru","geosite:missing","bad entry"],"DirectIp":["geoip:direct","10.1.0.0/16"],
+        "BlockSites":["geosite:category-ads-all"],"ProxySites":[],"ProxyIp":[],"BlockIp":[],
+        "Geositeurl":"https://example.com/site.dat","Geoipurl":"http://insecure.example.com/ip.dat"}"""
+
+    @Test fun routingHeaderIsRead() {
+        val link = "happ://routing/onadd/" + b64(happ)
+        val p = RoutingProfile.parseHeader(link)!!
+        assertEquals("RU", p.name); assertEquals(listOf("block", "direct", "proxy"), p.routeOrder)
+        assertEquals("IPIfNonMatch", p.domainStrategy)
+        assertEquals("https://example.com/site.dat", p.geositeUrl); assertEquals("only https lists are downloaded", "", p.geoipUrl)
+        assertEquals(p, RoutingProfile.parseJson(p.toJson()))
+        assertNull(RoutingProfile.parseHeader("happ://routing/off")); assertNull(RoutingProfile.parseHeader("garbage"))
+        assertEquals(p.toJson(), SubscriptionUpdater.routingOf(mapOf("routing" to link, "routing-enable" to "true")))
+        assertEquals("rules without Routing-Enable are dropped", "", SubscriptionUpdater.routingOf(mapOf("routing" to link)))
+    }
+
+    @Test fun routingRulesSkipWhatIsMissing() {
+        val p = RoutingProfile.parseJson(happ)
+        val site = GeoFile("site.dat", GeoData.categories(geo("CATEGORY-RU", "CATEGORY-ADS-ALL").inputStream()))
+        assertEquals(setOf("CATEGORY-RU", "CATEGORY-ADS-ALL"), site.categories)
+        val r = RoutingRules.build(p, site, null)
+        assertEquals(3, r.rules.length())
+        val block = r.rules.getJSONObject(0)
+        assertEquals("block", block.getString("outboundTag")); assertEquals("ext:site.dat:category-ads-all", block.getJSONArray("domain").getString(0))
+        val direct = r.rules.getJSONObject(1).getJSONArray("domain")
+        assertEquals(listOf("ext:site.dat:category-ru", "domain:ru"), (0 until direct.length()).map { direct.getString(it) })
+        assertEquals("10.1.0.0/16", r.rules.getJSONObject(2).getJSONArray("ip").getString(0))
+        assertEquals("missing category, unknown entry and the absent geoip list", 3, r.dropped)
+        val config = JSONObject(XrayConfig.build(reality, RoutingRules.Result.fromJson(r.toJson())))
+        val rules = config.getJSONObject("routing").getJSONArray("rules")
+        assertEquals("LAN first, then the server rules", 4, rules.length()); assertEquals("IPIfNonMatch", config.getJSONObject("routing").getString("domainStrategy"))
+        val direct2 = RoutingRules.build(p.copy(globalProxy = false), site, null).rules
+        assertEquals("direct", direct2.getJSONObject(direct2.length() - 1).getString("outboundTag"))
+    }
+
+    @Test fun brokenGeoFileIsRefused() {
+        assertTrue(runCatching { GeoData.categories(byteArrayOf(0x12, 0x7F, 0x01).inputStream()) }.isFailure)
+        assertEquals(emptySet<String>(), GeoData.categories(ByteArray(0).inputStream()))
+    }
+
+    @Test fun expiryReminders() {
+        val h = Reminders.HOUR; val now = 1_000_000_000_000L
+        val sub = Subscription("s", "Мой VPN", listOf("https://a.example.com/s/1"), expiresAt = now + 80 * h)
+        assertEquals(emptyList<Reminders.Reminder>(), Reminders.due(listOf(sub), now, emptySet()))
+        assertEquals(now + 8 * h, Reminders.next(listOf(sub), now))
+        val first = Reminders.due(listOf(sub), now + 9 * h, emptySet()).single()
+        assertEquals(72 * h, first.lead); assertTrue("3 дня" in Reminders.text(first))
+        val shown = Reminders.covered(first).toSet()
+        assertEquals(emptyList<Reminders.Reminder>(), Reminders.due(listOf(sub), now + 10 * h, shown))
+        val late = Reminders.due(listOf(sub), now + 70 * h, shown).single()
+        assertEquals("a phone that was off gets only the nearest warning", 12 * h, late.lead)
+        assertEquals(emptyList<Reminders.Reminder>(), Reminders.due(listOf(sub), now + 70 * h, shown + Reminders.covered(late)))
+        assertEquals("renewal starts the warnings over", 1, Reminders.due(listOf(sub.copy(expiresAt = now + 80 * h + 30 * 24 * h)), now + 80 * h + 28 * 24 * h, shown + Reminders.covered(late)).size)
+        assertNull("no warnings after the end", Reminders.next(listOf(sub), now + 81 * h))
+        assertNull("unlimited subscriptions are quiet", Reminders.next(listOf(sub.copy(expiresAt = 0)), now))
+    }
+
+    @Test fun serverRoutingIsStored() {
+        val sub = Subscription("s", "t", listOf("https://a.example.com/s/1"), nodes = listOf(ShareLink.parseNode(reality)!!), routing = RoutingProfile.parseJson(happ).toJson())
+        val state = ClientState(subscriptions = listOf(sub), serverRouting = false)
+        val back = StateCodec.decode(StateCodec.encode(state))
+        assertEquals(sub.routing, back.subscriptions.single().routing); assertFalse(back.serverRouting)
+        assertNull("the user turned the rules off", back.routingFor(sub.nodes.single()))
+        assertEquals("RU", back.copy(serverRouting = true).routingFor(sub.nodes.single())?.name)
+    }
+
+    /** CI runs this with the real lists and then starts Xray with the result, see the workflow. */
+    @Test fun writeConfigForXray() {
+        val dir = System.getenv("PANKS_GEO_DIR") ?: return
+        val profile = RoutingProfile.parseJson("""{"Name":"RU","GlobalProxy":"true","RouteOrder":"block-direct-proxy","DomainStrategy":"AsIs",
+            "DirectSites":["geosite:private","geosite:category-ru","domain:ru","domain:su","domain:xn--p1ai"],"DirectIp":["geoip:private","geoip:direct"],
+            "BlockSites":["geosite:category-ads-all"],"Geositeurl":"https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat",
+            "Geoipurl":"https://github.com/hydraponique/roscomvpn-geoip/releases/latest/download/geoip.dat"}""")
+        fun geo(url: String) = java.io.File(dir, GeoData.fileName(url)).let { GeoFile(it.name, GeoData.categories(it)) }
+        val rules = RoutingRules.build(profile, geo(profile.geositeUrl), geo(profile.geoipUrl))
+        assertEquals("every entry of the preset exists in the real lists", 0, rules.dropped)
+        val config = JSONObject(XrayConfig.build(reality, rules))
+        config.put("inbounds", org.json.JSONArray().put(JSONObject().put("tag", "socks").put("protocol", "socks").put("listen", "127.0.0.1").put("port", 10999)
+            .put("settings", JSONObject().put("udp", false))
+            .put("sniffing", JSONObject().put("enabled", true).put("routeOnly", true).put("destOverride", org.json.JSONArray(listOf("http", "tls"))))))
+        config.put("log", JSONObject().put("loglevel", "warning").put("access", "$dir/access.log"))
+        java.io.File(dir, "config.json").writeText(config.toString(2))
+    }
 }

@@ -41,11 +41,26 @@ fetch_panel() {
     chmod -R go+rX "$HERE/unpacked/x-ui"
 }
 
+# Small servers: the Go programs return memory sooner, nginx serves only the stub site.
+tune() {
+    mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+    limit=$((mem_mb / 4)); [ "$limit" -lt 64 ] && limit=64; [ "$limit" -gt 384 ] && limit=384
+    for unit in x-ui wdtt; do
+        install -d "/etc/systemd/system/$unit.service.d"
+        printf '[Service]\nEnvironment=GOMEMLIMIT=%sMiB\nEnvironment=GOGC=80\n' "$limit" > "/etc/systemd/system/$unit.service.d/panksvpn.conf"
+    done
+    systemctl daemon-reload
+    if [ -f /etc/nginx/nginx.conf ] && grep -q '^worker_processes' /etc/nginx/nginx.conf; then
+        sed -i 's/^worker_processes .*/worker_processes 1;/' /etc/nginx/nginx.conf
+        nginx -t > /dev/null 2>&1 && systemctl reload nginx > /dev/null 2>&1 || true
+    fi
+}
+
 if [ "$MODE" = update ]; then
     [ -f "$CONF/installed" ] || die "Этот сервер ставили не через PanksVPN Admin"
     say 15 "Скачиваю новую версию панели"; fetch_panel
     say 60 "Обновляю панель"
-    rm -rf "$XUI.old"; systemctl stop x-ui; cp -a "$XUI" "$XUI.old"
+    rm -rf "$XUI.old"; systemctl stop x-ui; cp -a "$XUI" "$XUI.old"; tune
     cp -a "$HERE/unpacked/x-ui/." "$XUI/"
     install -m 755 "$XUI/x-ui.sh" /usr/bin/x-ui
     if ! systemctl start x-ui || ! sleep 6 || ! systemctl is-active --quiet x-ui; then
@@ -183,6 +198,12 @@ for i in $(seq 1 20); do
 done
 
 say 95 "Завершаю"
+tune; systemctl restart x-ui wdtt
+for i in $(seq 1 30); do
+    systemctl is-active --quiet x-ui && [ -S /run/wdtt/admin.sock ] && break
+    [ "$i" -lt 30 ] || die "Службы не запустились после настройки памяти"
+    sleep 1
+done
 date -Is > "$CONF/installed"
 RESULT="$(printf '{"panelUrl":"https://%s:%s/%s","token":"%s","username":"%s","password":"%s","cert":"%s"}' "$DOMAIN" "$PANEL_PORT" "$BASE_PATH" "$TOKEN" "$PANEL_USER" "$PANEL_PASS" "$CERT" | base64 -w0)"
 say 100 "Сервер установлен"

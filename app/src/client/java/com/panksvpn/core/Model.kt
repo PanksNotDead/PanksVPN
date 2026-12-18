@@ -35,7 +35,11 @@ data class Subscription(
     val total: Long = 0,
     val expiresAt: Long = 0,
     val error: String = "",
+    /** Routing profile from the servers (Happ JSON), empty when they send none. */
+    val routing: String = "",
 ) {
+    val routingProfile: RoutingProfile? get() = routing.takeIf { it.isNotBlank() }?.let { runCatching { RoutingProfile.parseJson(it) }.getOrNull() }
+
     fun isStale(now: Long): Boolean = now - updatedAt >= updateHours * 3_600_000L || now < updatedAt
     override fun toString(): String = "Subscription($title, sources=${urls.size}, nodes=${nodes.size})"
 }
@@ -73,9 +77,16 @@ data class ClientState(
     val selectedId: String = "",
     val autoFailover: Boolean = true,
     val routing: AppRouting = AppRouting(),
+    /** Use the routing rules the servers send. */
+    val serverRouting: Boolean = true,
 ) {
     val allNodes: List<Node> get() = subscriptions.flatMap { it.nodes } + manual
     val selected: Node? get() = allNodes.firstOrNull { it.id == selectedId } ?: allNodes.firstOrNull()
+
+    fun subscriptionOf(node: Node): Subscription? = subscriptions.firstOrNull { sub -> sub.nodes.any { it.id == node.id } }
+
+    /** The rules that apply to this server, or null when there are none or the user turned them off. */
+    fun routingFor(node: Node): RoutingProfile? = if (serverRouting) subscriptionOf(node)?.routingProfile else null
 
     /** The chosen server first, then the other servers of the same group. */
     fun failoverOrder(first: Node): List<Node> {
@@ -94,6 +105,7 @@ object StateCodec {
         .put("v", 1)
         .put("selected", state.selectedId)
         .put("failover", state.autoFailover)
+        .put("serverRouting", state.serverRouting)
         .put("apps", JSONObject().put("mode", state.routing.mode.name)
             .put("only", JSONArray(state.routing.only.sorted())).put("except", JSONArray(state.routing.except.sorted())))
         .put("manual", nodes(state.manual))
@@ -102,7 +114,7 @@ object StateCodec {
                 out.put(JSONObject().put("id", s.id).put("title", s.title).put("urls", JSONArray(s.urls))
                     .put("nodes", nodes(s.nodes)).put("good", s.lastGoodUrl).put("updated", s.updatedAt)
                     .put("hours", s.updateHours).put("used", s.used).put("total", s.total)
-                    .put("expires", s.expiresAt).put("error", s.error))
+                    .put("expires", s.expiresAt).put("error", s.error).put("routing", s.routing))
             }
         }).toString()
 
@@ -117,12 +129,13 @@ object StateCodec {
                     nodes = readNodes(s.optJSONArray("nodes")), lastGoodUrl = s.optString("good"),
                     updatedAt = s.optLong("updated"), updateHours = s.optInt("hours", 12).coerceIn(1, 168),
                     used = s.optLong("used"), total = s.optLong("total"), expiresAt = s.optLong("expires"),
-                    error = s.optString("error"),
+                    error = s.optString("error"), routing = s.optString("routing"),
                 )
             },
             manual = readNodes(root.optJSONArray("manual")),
             selectedId = root.optString("selected"),
             autoFailover = root.optBoolean("failover", true),
+            serverRouting = root.optBoolean("serverRouting", true),
             routing = root.optJSONObject("apps")?.let { a ->
                 AppRouting(AppMode.entries.firstOrNull { it.name == a.optString("mode") } ?: AppMode.ALL,
                     strings(a.optJSONArray("only")).toSet(), strings(a.optJSONArray("except")).toSet())

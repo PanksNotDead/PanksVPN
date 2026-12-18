@@ -60,11 +60,20 @@ class SubscriptionUpdater(private val http: HttpGet, private val clock: () -> Lo
                     updateHours = reply.headers["profile-update-interval"]?.trim()?.toIntOrNull()?.coerceIn(1, 168) ?: sub.updateHours,
                     used = (info["upload"] ?: 0) + (info["download"] ?: 0), total = info["total"] ?: 0,
                     expiresAt = (info["expire"] ?: 0) * 1000, error = "",
+                    routing = routingOf(reply.headers),
                 )
             } catch (_: Exception) { problems += "$host: не отвечает" }
         }
         return sub.copy(error = problems.joinToString("; ").ifBlank { "Нет адресов подписки" })
     }
 
-    companion object { const val MAX_SOURCES = 32 }
+    companion object {
+        const val MAX_SOURCES = 32
+
+        /** The server switches its rules on with `Routing-Enable`; without it the rules are dropped. */
+        fun routingOf(headers: Map<String, String>): String {
+            val enabled = headers["routing-enable"]?.trim()?.lowercase() in setOf("true", "1")
+            return if (enabled) RoutingProfile.parseHeader(headers["routing"])?.toJson().orEmpty() else ""
+        }
+    }
 }

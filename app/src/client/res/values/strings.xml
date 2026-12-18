@@ -2,6 +2,8 @@
 <resources>
     <string name="app_brand">PanksVPN</string>
     <string name="channel_vpn">Состояние VPN</string>
+    <string name="channel_expiry">Окончание подписки</string>
+    <string name="expiry_title">Подписка скоро закончится</string>
     <string name="disconnect">Отключить</string>
     <string name="status_connecting">Подключение…</string>
     <string name="status_connecting_to">Подключение к «%1$s»</string>

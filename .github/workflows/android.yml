@@ -94,6 +94,8 @@ jobs:
         run: scripts/ci-run.sh ./gradlew :app:testClientDebugUnitTest --tests 'com.panksvpn.*'
       - name: Admin tests
         run: scripts/ci-run.sh ./gradlew :app:testAdminDebugUnitTest --tests 'com.panksvpn.*'
+      - name: Server routing rules in the real Xray
+        run: scripts/ci-run.sh scripts/routing-test.sh "$PWD/xray-host"
       - name: Engine tests
         id: engine
         continue-on-error: true

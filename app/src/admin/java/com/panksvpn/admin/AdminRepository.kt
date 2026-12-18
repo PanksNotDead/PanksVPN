@@ -132,8 +132,23 @@ class AdminRepository private constructor(private val context: Context) {
 
     suspend fun syncAll(): SyncReport {
         load()
-        withContext(Dispatchers.IO) { stored.value.servers.filter { it.pendingCert.isNotEmpty() }.forEach { finishSetup(it) } }
+        withContext(Dispatchers.IO) {
+            stored.value.servers.filter { it.pendingCert.isNotEmpty() }.forEach { finishSetup(it) }
+            // A server added by hand or reinstalled gets the same rules as the others.
+            stored.value.servers.forEach { runCatching { api(it).setRouting(stored.value.routing) } }
+        }
         refresh(); return sync(users(stored.value, live.value))
+    }
+
+    /** Saves the routing profile and hands it to every server; returns the servers that could not take it. */
+    suspend fun applyRouting(json: String): List<String> {
+        val normalized = RoutingPresets.normalize(json)
+        edit { it.copy(routing = normalized) }
+        return withContext(Dispatchers.IO) {
+            stored.value.servers.filter { it.pendingCert.isEmpty() }.mapNotNull { server ->
+                runCatching { retry { api(server).setRouting(normalized) } }.exceptionOrNull()?.let { "${server.name}: ${explain(it)}" }
+            }
+        }
     }
 
     suspend fun addUsers(names: List<String>, expiry: Long, group: String): SyncReport {
@@ -289,7 +304,7 @@ class AdminRepository private constructor(private val context: Context) {
 
     private suspend fun finishSetup(server: Server) {
         val sub = java.net.URI(server.subBase)
-        retry { api(server).configure(server.domain, server.name, server.pendingCert, sub.port, sub.path, UUID.randomUUID().toString().replace("-", "").take(8)) }
+        retry { api(server).configure(server.domain, server.name, server.pendingCert, sub.port, sub.path, UUID.randomUUID().toString().replace("-", "").take(8), stored.value.routing) }
         edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(pendingCert = "") else it }) }
         delay(6_000); retry { api(server).status() }
     }
