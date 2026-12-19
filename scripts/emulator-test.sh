@@ -100,7 +100,7 @@ echo "OK disconnect, no client crashes"
 if [ -n "${3:-}" ]; then
   adb uninstall $PKG > /dev/null
   adb install -r "$3"; adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
-  RULES='{"Name":"Тест","GlobalProxy":"true","RouteOrder":"block-direct-proxy","DirectIp":["1.1.1.1/32"],"BlockIp":["1.0.0.1/32"],"DirectSites":[],"BlockSites":[],"ProxySites":[],"ProxyIp":[]}'
+  RULES='{"Name":"Тест","GlobalProxy":"true","RouteOrder":"block-direct-proxy","DirectIp":["1.1.1.1/32"],"BlockIp":["1.0.0.1/32"],"DirectSites":["full:one.one.one.one"],"BlockSites":[],"ProxySites":[],"ProxyIp":[]}'
   cat > /tmp/subserver.py <<'PY'
 import base64, http.server, sys
 uid, rules = sys.argv[1], sys.argv[2]
@@ -137,6 +137,12 @@ PY
   [ -n "$out" ] || fail "a direct address did not answer"
   if after | grep -q "tcp:1.1.1.1:80"; then fail "a direct address went through the server"; fi
   echo "OK direct rule: 1.1.1.1 answered without the server"
+  # A site chosen by name, the way a browser opens it: the phone may pick its IPv6 address, which the emulator
+  # (like many networks) cannot reach directly.
+  named=$(adb shell "printf 'HEAD / HTTP/1.1\r\nHost: one.one.one.one\r\nConnection: close\r\n\r\n' | toybox nc -w 8 one.one.one.one 80" 2>/dev/null | head -c 12); sleep 1
+  [ -n "$named" ] || fail "a site sent direct by name did not open"
+  if after | grep -q "one.one.one.one:80"; then fail "a site sent direct by name went through the server"; fi
+  echo "OK direct rule by site name"
   out=$(answer 1.0.0.1); sleep 1
   [ -z "$out" ] || fail "a blocked address answered"
   if after | grep -q "tcp:1.0.0.1:80"; then fail "a blocked address went through the server"; fi

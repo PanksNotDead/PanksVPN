@@ -269,4 +269,17 @@ class CoreTest {
         assertEquals("1.3.0", r.version); assertEquals(sha, r.sha256)
         assertNull("a file from somewhere else is refused", com.panksvpn.ui.Updates.parse(json.replace("github.com/PanksNotDead", "evil.example.com/x"), "client", listOf("arm64-v8a")) { "" })
     }
+
+    @Test fun directTrafficUsesIpv4Names() {
+        val plain = JSONObject(XrayConfig.build(reality))
+        assertFalse("no rules, nothing changes", plain.has("dns"))
+        assertTrue(plain.getJSONArray("inbounds").getJSONObject(0).getJSONObject("sniffing").getBoolean("routeOnly"))
+        val rules = RoutingRules.build(RoutingProfile(directIp = listOf("10.1.0.0/16"), directSites = listOf("domain:ru")), null, null)
+        val c = JSONObject(XrayConfig.build(reality, rules))
+        assertEquals("UseIPv4", c.getJSONObject("dns").getString("queryStrategy"))
+        assertFalse(c.getJSONArray("inbounds").getJSONObject(0).getJSONObject("sniffing").getBoolean("routeOnly"))
+        val direct = (0 until c.getJSONArray("outbounds").length()).map { c.getJSONArray("outbounds").getJSONObject(it) }.first { it.getString("tag") == "direct" }
+        assertEquals("UseIPv4", direct.getJSONObject("settings").getString("domainStrategy"))
+        assertEquals("address rules still apply to named sites", "IPIfNonMatch", c.getJSONObject("routing").getString("domainStrategy"))
+    }
 }

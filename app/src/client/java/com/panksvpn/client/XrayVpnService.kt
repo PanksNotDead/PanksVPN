@@ -13,6 +13,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import android.system.Os
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -51,6 +52,7 @@ class XrayVpnService : VpnService() {
     @Volatile private var routing = AppRouting()
     @Volatile private var rules: RoutingRules.Result? = null
     @Volatile private var rulesNote = ""
+    private var lastShown = ""
 
     private val query = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = publish(last)
@@ -104,25 +106,34 @@ class XrayVpnService : VpnService() {
             var moved = false
             var up = 0L; var down = 0L
             if (failure == null) {
-                var tick = 0
+                // Checks wake the radio, so with the screen off they are rare; turning the screen on brings them back at once.
+                var nextCheck = 0L; var awake = power.isInteractive; var lastStats = 0L
                 while (scope.isActive && !moved) {
-                    if (tick % CHECK_EVERY == 0) {
+                    val now = SystemClock.elapsedRealtime()
+                    val interactive = power.isInteractive
+                    if (interactive && !awake) nextCheck = minOf(nextCheck, now)
+                    awake = interactive
+                    if (now >= nextCheck) {
                         val ms = runCatching { core?.measureDelay(CHECK_URL) ?: -1L }.getOrDefault(-1L)
                         if (ms >= 0) {
                             everConnected = true; startAttempts = 0; failover.success()
+                            // The notification is redrawn only when its text changes.
+                            if (last.state != CONNECTED || lastShown != node.id) { foreground(getString(R.string.status_connected_to, node.name)); lastShown = node.id }
                             publish(Status(CONNECTED, node.id, node.name, ms, up, down))
-                            foreground(getString(R.string.status_connected_to, node.name))
+                            nextCheck = SystemClock.elapsedRealtime() + if (interactive) CHECK_EVERY_MS else IDLE_CHECK_EVERY_MS
                         } else {
                             publish(last.copy(state = if (last.state == CONNECTED) UNSTABLE else last.state, delay = -1))
                             // Before the first success there is no reason to wait for three checks.
                             if (last.state == CONNECTING) break
                             moved = failover.failure()
-                            tick = CHECK_EVERY - RECHECK_AFTER
+                            nextCheck = SystemClock.elapsedRealtime() + RECHECK_AFTER_MS
                         }
                     }
-                    delay(1_000); tick++
+                    delay(if (interactive) 1_000 else 5_000)
                     // Nobody sees the counters with the screen off; the core keeps them, so nothing is lost.
-                    if (!power.isInteractive && tick % IDLE_STATS_EVERY != 0) continue
+                    val t = SystemClock.elapsedRealtime()
+                    if (!power.isInteractive && t - lastStats < IDLE_STATS_MS) continue
+                    lastStats = t
                     core?.queryAllOutboundTrafficStats().orEmpty().split(';').forEach {
                         val f = it.split(',')
                         if (f.size == 3 && f[0] == "proxy") { val n = f[2].toLongOrNull() ?: 0; if (f[1] == "uplink") up += n else down += n }
@@ -219,6 +230,7 @@ class XrayVpnService : VpnService() {
     private fun openApp() = PendingIntent.getActivity(this, 1, Intent(this, ClientActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
     private fun foreground(text: String) {
+        lastShown = ""
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_vpn), NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 2, Intent(this, javaClass).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
@@ -241,9 +253,10 @@ class XrayVpnService : VpnService() {
         private const val TAG = "PanksXray"
         private const val CHANNEL = "panks_vpn"
         private const val NOTIFICATION = 7701
-        private const val CHECK_EVERY = 20
-        private const val RECHECK_AFTER = 4
-        private const val IDLE_STATS_EVERY = 30
+        private const val CHECK_EVERY_MS = 20_000L
+        private const val IDLE_CHECK_EVERY_MS = 300_000L
+        private const val RECHECK_AFTER_MS = 4_000L
+        private const val IDLE_STATS_MS = 60_000L
         private const val CHECK_URL = "https://www.gstatic.com/generate_204"
         private const val EXTRA_LINKS = "links"
         private const val EXTRA_MODE = "mode"

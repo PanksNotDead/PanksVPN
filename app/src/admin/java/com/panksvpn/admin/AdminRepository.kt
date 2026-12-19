@@ -122,7 +122,17 @@ class AdminRepository private constructor(private val context: Context) {
         }.toMap()
         // Clients of a server that went down are kept from the last answer, so people do not vanish from the list.
         live.value = results.mapValues { (id, new) -> if (new.clients == null) Live(null, live.value[id]?.clients, new.error) else new }
+        // Once per run every reachable server gets the current names and routing rules, without waiting for «Синхронизировать».
+        val fresh = servers.filter { it.id !in settled && it.pendingCert.isEmpty() && results[it.id]?.status != null }
+        if (fresh.isNotEmpty()) withContext(Dispatchers.IO) {
+            fresh.forEach { server ->
+                val ok = runCatching { api(server).setNaming(Countries.label(server), server.resetDay); api(server).setRouting(stored.value.routing) }.isSuccess
+                if (ok) settled += server.id
+            }
+        }
     }
+
+    private val settled = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private fun fleet(s: AdminState = stored.value) = Fleet(s.servers, s.deleted, ::api)
 

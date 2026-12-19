@@ -38,7 +38,7 @@ object ShareLink {
         if (body.startsWith("connect?", ignoreCase = true)) {
             val q = query(body.substringAfter('?').substringBefore('#'))
             host = q["host"].orEmpty(); port = q["dtls"]?.toIntOrNull() ?: 56000
-            name = q["name"].orEmpty().ifBlank { decode(body.substringAfter('#', "")) }; password = q["password"].orEmpty()
+            name = q["name"].orEmpty().replace('+', ' ').trim().ifBlank { decode(body.substringAfter('#', "")) }; password = q["password"].orEmpty()
         } else {
             val f = body.split(":")
             if (f.size != 6) throw LinkException("Неверная ссылка WDTT")

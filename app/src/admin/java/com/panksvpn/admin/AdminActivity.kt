@@ -282,6 +282,14 @@ private fun ServersPage(
 ) {
     val context = LocalContext.current
     var editRouting by remember { mutableStateOf(false) }
+    var showOnline by remember { mutableStateOf(false) }
+    if (showOnline) AlertDialog({ showOnline = false }, title = { Text("Сейчас в сети") }, text = {
+        val rows = servers.flatMap { s -> live[s.id]?.status?.online.orEmpty().map { it to Countries.label(s) } }.groupBy({ it.first }, { it.second }).toSortedMap()
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (rows.isEmpty()) Text("Никого нет в сети")
+            rows.forEach { (email, where) -> Column { Text(email, fontWeight = FontWeight.Medium); Hint(where.joinToString(", ")) } }
+        }
+    }, confirmButton = { TextButton({ showOnline = false }) { Text("Закрыть") } })
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (broken) item { Card { Text("Сохранённые серверы не удалось прочитать. Добавьте их заново.") } }
         if (servers.isNotEmpty()) item {
@@ -289,13 +297,7 @@ private fun ServersPage(
             val online = live.values.flatMap { it.status?.online.orEmpty() }.toSet().size
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Card(Modifier.weight(1f)) { Text("$working из ${servers.size}", style = MaterialTheme.typography.headlineSmall, color = if (working == servers.size) Good else Warn); Hint("серверов работает") }
-                Card(Modifier.weight(1f)) { Text("$online", style = MaterialTheme.typography.headlineSmall); Hint("пользователей в сети") }
-            }
-            val statuses = live.values.mapNotNull { it.status }
-            Card(Modifier.padding(top = 12.dp)) {
-                Text(Formatter.formatShortFileSize(context, statuses.sumOf { it.vpnUp + it.vpnDown }), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("fleet-traffic"))
-                Hint("трафик VPN на всех серверах с последнего сброса · ↓ ${Formatter.formatShortFileSize(context, statuses.sumOf { it.vpnDown })}  ↑ ${Formatter.formatShortFileSize(context, statuses.sumOf { it.vpnUp })}")
-                Hint("сейчас ↓ ${Formatter.formatShortFileSize(context, statuses.sumOf { it.down })}/с  ↑ ${Formatter.formatShortFileSize(context, statuses.sumOf { it.up })}/с")
+                Card(Modifier.weight(1f).clickable { showOnline = true }.testTag("online")) { Text("$online", style = MaterialTheme.typography.headlineSmall); Hint("пользователей в сети ›") }
             }
         }
         item { UpdateCard() }
@@ -419,7 +421,7 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
             Box(Modifier.size(12.dp).clip(CircleShape).background(color))
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(Countries.label(server), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Hint(server.domain + if (server.resetDay > 0) " · сброс трафика ${server.resetDay}-го" else "")
+                Hint(server.domain)
             }
             Box {
                 IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "Действия с сервером ${server.name}") }
@@ -442,13 +444,12 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
                     Metric("В сети", "${status.online.size}"); Metric("Процессор", "${status.cpu}%"); Metric("Память", "${status.memory}%"); Metric("Диск", "${status.disk}%")
                 }
                 Hint("↓ ${Formatter.formatShortFileSize(context, status.down)}/с  ↑ ${Formatter.formatShortFileSize(context, status.up)}/с · работает ${uptime(status.uptime)}", Modifier.padding(top = 10.dp))
-                Hint("Трафик VPN: ${Formatter.formatShortFileSize(context, status.vpnUp + status.vpnDown)} (↓ ${Formatter.formatShortFileSize(context, status.vpnDown)}  ↑ ${Formatter.formatShortFileSize(context, status.vpnUp)})" +
-                    " · через сеть с запуска: ${Formatter.formatShortFileSize(context, status.sent + status.received)}")
+                Hint("Трафик с последнего сброса: ${Formatter.formatShortFileSize(context, status.vpnUp + status.vpnDown)} (↓ ${Formatter.formatShortFileSize(context, status.vpnDown)}  ↑ ${Formatter.formatShortFileSize(context, status.vpnUp)})" +
+                    if (server.resetDay > 0) " · сброс ${server.resetDay}-го" else "", Modifier.testTag("server-traffic"))
                 Hint((if (status.xrayRunning) "VLESS работает" else "Xray остановлен") + " · " +
                     when { status.wdttRunning -> "WDTT работает"; status.wdttInstalled -> "WDTT остановлен"; else -> "без WDTT" },
                     color = if (status.xrayRunning && (status.wdttRunning || !status.wdttInstalled)) MaterialTheme.colorScheme.onSurfaceVariant else Warn)
                 if (server.pendingCert.isNotEmpty()) Hint("Настройка не закончена. Нажмите «Синхронизировать».", color = Warn)
-                if (status.online.isNotEmpty()) Hint("Сейчас: " + status.online.take(12).joinToString(", "), Modifier.padding(top = 4.dp))
             }
         }
     }

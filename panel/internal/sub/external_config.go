@@ -241,6 +241,7 @@ func wdttWithName(rawLink, name string) string {
 			kept = append(kept, p)
 		}
 	}
-	kept = append(kept, "name="+url.QueryEscape(name))
+	// %20 rather than "+": every client reads it as a space.
+	kept = append(kept, "name="+strings.ReplaceAll(url.QueryEscape(name), "+", "%20"))
 	return head + "?" + strings.Join(kept, "&")
 }
