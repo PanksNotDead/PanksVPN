@@ -282,7 +282,11 @@ class AdminRepository private constructor(private val context: Context) {
             stdin.close()
             input.bufferedReader().forEachLine { output.line(it) }
             while (!channel.isClosed) Thread.sleep(100)
-            if (output.error == null && channel.exitStatus != 0) {
+            if (output.error == null && channel.exitStatus < 0) {
+                // The connection broke, not the installer: it keeps working on the server.
+                output.line("PANKS_ERROR|Связь с сервером прервалась, но установка продолжается на сервере сама. Подождите пару минут и нажмите «Синхронизировать». " +
+                    "Так бывает, если телефон подключён к VPN через этот же сервер.")
+            } else if (output.error == null && channel.exitStatus != 0) {
                 val said = errors.toString(Charsets.UTF_8).lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("[sudo]") }.takeLast(3).joinToString(" / ").take(400)
                 Log.w(TAG, "Installer exit ${channel.exitStatus}: $said")
                 output.line("PANKS_ERROR|" + when {
@@ -343,7 +347,7 @@ class AdminRepository private constructor(private val context: Context) {
         try {
             val output = runInstaller(session, form, form.config(pack.url, pack.sha, "update"), mapOf("install-server.sh" to { context.assets.open("install-server.sh") }), onStep)
             output.error?.let { throw PanelException(it) }
-        } catch (e: IOException) { throw PanelException("Связь с сервером прервалась") }
+        } catch (e: IOException) { throw PanelException("Связь с сервером прервалась, но обновление продолжается на сервере само. Подождите пару минут и нажмите «Синхронизировать»") }
         catch (e: JSchException) { throw PanelException("SSH-сервер не запустил обновление") } finally { session.disconnect() }
     }
 

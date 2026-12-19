@@ -57,6 +57,15 @@ prepare update "$2" "$1"; sed -i "s/^PANEL_SHA256=.*/PANEL_SHA256='$(printf '0%.
 refused "Контрольная сумма панели не совпала" || fail "a damaged archive was not refused"
 prepare update "$2" "$1"; out="$(sudo bash "$dir/install-server.sh" || true)"; grep -q "^PANKS|100|Панель обновлена" <<< "$out" || fail "update failed: $out"
 sleep 4; [ "$(curl -ks -o /dev/null -w '%{http_code}' "$base/")" = 200 ] || fail "the panel is down after the update"
+# The phone loses its SSH connection mid-update when its VPN runs through this server: the update must still finish.
+prepare update "$2" "$1"; marks=$(sudo grep -c "Панель обновлена" /var/log/panksvpn-install.log || true)
+sudo bash "$dir/install-server.sh" > /tmp/update-hup.out 2>&1 & runner=$!
+for _ in $(seq 1 120); do grep -q "Обновляю панель" /tmp/update-hup.out && break; sleep 0.5; done
+sudo kill -HUP "$runner"; sleep 1
+for _ in $(seq 1 60); do [ "$(sudo grep -c "Панель обновлена" /var/log/panksvpn-install.log)" -gt "$marks" ] && break; sleep 1; done
+[ "$(sudo grep -c "Панель обновлена" /var/log/panksvpn-install.log)" -gt "$marks" ] || fail "the update stopped with the connection: $(sudo tail -5 /var/log/panksvpn-install.log)"
+systemctl is-active --quiet x-ui || fail "the panel is stopped after a dropped connection"
+echo "OK update finishes after the connection drops"
 systemctl is-active --quiet wdtt || fail "WDTT stopped"
 for unit in x-ui wdtt; do sudo grep -q GOMEMLIMIT "/etc/systemd/system/$unit.service.d/panksvpn.conf" || fail "no memory limit for $unit"; done
 grep -q '^worker_processes 1;' /etc/nginx/nginx.conf || fail "nginx still starts a worker per core"

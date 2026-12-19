@@ -13,6 +13,19 @@ CONF=/etc/panksvpn
 : "${MODE:=install}" "${TLS_MODE:=letsencrypt}" "${SSH_PORT:=22}" "${WDTT_PORT:=56000}"
 : "${PANEL_URL:?}" "${PANEL_SHA256:?}"
 
+# The work runs in its own session: if the SSH connection drops (for example, when the phone's VPN goes through
+# this very server and the update restarts it), the installation still finishes or rolls back. This shell only
+# relays the progress while the connection lasts.
+if [ -z "${PANKS_DETACHED:-}" ]; then
+    status="/run/panksvpn-install-$$.out"
+    : > "$status"; chmod 600 "$status"
+    PANKS_DETACHED=1 setsid -w bash "$0" "$@" > "$status" 2>&1 < /dev/null &
+    worker=$!
+    tail -n +1 -s 0.3 -f --pid="$worker" "$status"
+    code=0; wait "$worker" || code=$?
+    rm -f "$status"; exit "$code"
+fi
+
 say() { echo "PANKS|$1|$2"; echo "== $2" >> "$LOG"; }
 die() { trap - ERR; echo "PANKS_ERROR|$1"; echo "ERROR: $1" >> "$LOG"; exit 1; }
 quiet() { "$@" >> "$LOG" 2>&1; }
