@@ -273,13 +273,24 @@ class AdminRepository private constructor(private val context: Context) {
         val run = "bash ${quote("$dir/install-server.sh")}"
         channel.setCommand(if (form.user == "root") run else "sudo -S -p '' $run")
         val input = channel.inputStream; val stdin = channel.outputStream
+        // What bash itself prints when it stops: without it a failure has no reason.
+        val errors = java.io.ByteArrayOutputStream()
+        channel.setErrStream(errors, true)
         try {
             channel.connect(20_000)
             if (form.user != "root") stdin.write((form.password + "\n").toByteArray())
             stdin.close()
             input.bufferedReader().forEachLine { output.line(it) }
             while (!channel.isClosed) Thread.sleep(100)
-            if (output.error == null && channel.exitStatus != 0) output.line("PANKS_ERROR|" + if (form.user == "root") "Установка прервалась" else "Нет прав sudo или пароль sudo не подошёл")
+            if (output.error == null && channel.exitStatus != 0) {
+                val said = errors.toString(Charsets.UTF_8).lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("[sudo]") }.takeLast(3).joinToString(" / ").take(400)
+                Log.w(TAG, "Installer exit ${channel.exitStatus}: $said")
+                output.line("PANKS_ERROR|" + when {
+                    form.user != "root" && said.contains("sudo", true) -> "Нет прав sudo или пароль sudo не подошёл"
+                    said.isNotEmpty() -> "Установка прервалась (код ${channel.exitStatus}): $said"
+                    else -> "Установка прервалась (код ${channel.exitStatus}). Подробности на сервере: /var/log/panksvpn-install.log"
+                })
+            }
         } finally { channel.disconnect() }
         return output
     }
