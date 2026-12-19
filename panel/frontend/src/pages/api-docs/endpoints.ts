@@ -3144,6 +3144,15 @@ export const sections: readonly Section[] = [
           { name: 'mirrors', in: 'body', type: 'string[]', desc: 'Subscription base addresses.' },
         ],
       },
+      {
+        method: 'POST',
+        path: '/panel/api/panks/inbounds',
+        summary: 'Set the name and the monthly traffic reset day of every VLESS inbound (PanksVPN Admin).',
+        params: [
+          { name: 'remark', in: 'body', type: 'string', desc: 'Name clients see, 1-64 characters.' },
+          { name: 'resetDay', in: 'body', type: 'number', desc: 'Day of the month, 0 for never.' },
+        ],
+      },
     ],
   },
   {
