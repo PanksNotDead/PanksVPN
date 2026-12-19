@@ -86,6 +86,8 @@ class RealPanelTest {
         val gone = Fleet(listOf(server), setOf("Иван")) { api }
         gone.sync(gone.users(mapOf(server to api.clients())))
         assertEquals(listOf("bob_1"), api.clients().map { it.email })
-        assertEquals("the access and its link are still one", wdtt, api.wdttCreate("bob_1"))
+        // The subscription shows the name the app gave; the access itself is the same.
+        fun unnamed(link: String) = link.split('&').filterNot { it.startsWith("name=") }.joinToString("&")
+        assertEquals("the access and its link are still one", unnamed(wdtt), unnamed(api.wdttCreate("bob_1")))
     }
 }
