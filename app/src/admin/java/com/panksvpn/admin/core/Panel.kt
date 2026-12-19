@@ -156,6 +156,8 @@ class PanelApi(private val http: PanelHttp) {
     }
 
     companion object {
+        /** Connection names: only the server's own name (its flag and country), set per inbound. */
+        const val NAME_TEMPLATE = "{{INBOUND}}"
         fun strings(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).mapNotNull { a!!.opt(it) as? String }
         fun objects(a: JSONArray?): List<JSONObject> = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
     }
