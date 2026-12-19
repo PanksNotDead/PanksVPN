@@ -76,6 +76,9 @@ echo "OK update finishes after the connection drops"
 systemctl is-active --quiet wdtt || fail "WDTT stopped"
 for unit in x-ui wdtt; do sudo grep -q GOMEMLIMIT "/etc/systemd/system/$unit.service.d/panksvpn.conf" || fail "no memory limit for $unit"; done
 grep -q '^worker_processes 1;' /etc/nginx/nginx.conf || fail "nginx still starts a worker per core"
+[ "$(sysctl -n net.ipv4.icmp_echo_ignore_all)" = 1 ] || fail "the server still answers ping"
+if ping -c 1 -W 2 127.0.0.1 > /dev/null 2>&1; then fail "ping got an answer"; fi
+echo "OK no answer to ping"
 mem() { ps -C "$1" -o rss= | awk '{s+=$1} END {printf "%d", s/1024}'; }
 usage="x-ui $(mem x-ui) MB, xray $(ps -eo rss=,comm= | awk '$2 ~ /^xray/ {s+=$1} END {printf "%d", s/1024}') MB, WDTT $(ps -eo rss=,args= | awk '$2 ~ /wdtt/ {s+=$1} END {printf "%d", s/1024}') MB, nginx $(mem nginx) MB"
 echo "Memory: $usage"

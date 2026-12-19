@@ -171,8 +171,24 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
         fun requireName(name: String) { if (!NAME.matches(name)) throw PanelException("Имя «${name.take(40)}» не подходит: до 32 букв, цифр и знаков . _ -") }
 
         /** One calendar month from the end of the paid term, or from today when it is already over. */
-        fun plusMonth(expiry: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
-            Instant.ofEpochMilli(maxOf(expiry, now)).atZone(zone).plusMonths(1).toInstant().toEpochMilli()
+        /**
+         * One month more, keeping the renewal day: access that ends on the 24th ends on the 24th next time too,
+         * even when it is renewed late. Months are added until the date is in the future.
+         */
+        fun plusMonth(expiry: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Long {
+            val base = Instant.ofEpochMilli(expiry).atZone(zone)
+            var months = 1L
+            while (base.plusMonths(months).toInstant().toEpochMilli() <= now && months < 1200) months++
+            return base.plusMonths(months).toInstant().toEpochMilli()
+        }
+
+        /** A term starting today. */
+        fun monthsFromNow(months: Int, now: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
+            if (months <= 0) 0 else Instant.ofEpochMilli(now).atZone(zone).plusMonths(months.toLong()).toInstant().toEpochMilli()
+
+        /** The end of the chosen day: access lasts through the whole renewal day. */
+        fun endOfDay(epochDay: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
+            java.time.LocalDate.ofEpochDay(epochDay).atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()
 
         /** Unlimited people keep their unlimited access. */
         fun extend(users: List<User>, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<User> =

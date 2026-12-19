@@ -106,6 +106,11 @@ import com.panksvpn.admin.core.PanelException
 import com.panksvpn.admin.core.Server
 import com.panksvpn.admin.core.RoutingPresets
 import com.panksvpn.admin.core.SyncReport
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DatePicker
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.OutlinedButton
 import com.panksvpn.ui.UpdateState
@@ -227,7 +232,9 @@ private fun AdminApp() {
                 onAdd = { names, expiry, group, access, day -> work("Создание пользователей", "Готово") { repo.addUsers(names, expiry, group, access, day) } },
                 onExtend = { emails -> work("Продление", "Продлено на месяц") { repo.extendGroup(emails) } },
                 onChange = { u -> work("Сохранение", "Сохранено") { repo.change(listOf(u)) } },
-                onDelete = { u -> work("Удаление", "Пользователь удалён") { repo.deleteUser(u.email) } })
+                onDelete = { u -> work("Удаление", "Пользователь удалён") { repo.deleteUser(u.email) } },
+                onChangeMany = { list, done -> work("Сохранение группы", done) { repo.change(list) } },
+                onDeleteMany = { emails -> work("Удаление группы", "Удалено: ${emails.size}") { repo.deleteUsers(emails) } })
             Page.INSTALL -> InstallPage(modifier, users, busy.isEmpty()) { data, skip ->
                 withKey("Установка сервера", "Сервер установлен", "") { key -> repo.install(data, key, skip) { p, t -> installing = p to t }.also { page = Page.SERVERS } }
             }
@@ -491,7 +498,10 @@ private fun copy(context: android.content.Context, text: String, secret: Boolean
 private fun UsersPage(
     modifier: Modifier, users: List<User>, servers: List<Server>, live: Map<String, Live>, idle: Boolean,
     onAdd: (List<String>, Long, String, Access, Int) -> Unit, onExtend: (Set<String>) -> Unit, onChange: (User) -> Unit, onDelete: (User) -> Unit,
+    onChangeMany: (List<User>, String) -> Unit = { _, _ -> }, onDeleteMany: (Set<String>) -> Unit = {},
 ) {
+    var groupDate by remember { mutableStateOf(false) }
+    var groupDelete by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -521,6 +531,13 @@ private fun UsersPage(
                 OutlinedButton({ copy(context, Fleet.groupText(users.filter { it.group == g }, servers), false) }, Modifier.fillMaxWidth().testTag("copy-group")) {
                     Text("Скопировать подписки группы «$g»")
                 }
+                val members = users.filter { it.group == g }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ groupDate = true }, Modifier.weight(1f), enabled = idle) { Text("Дата окончания") }
+                    if (members.any { it.enable }) OutlinedButton({ onChangeMany(members.map { it.copy(enable = false) }, "Подписки группы «$g» приостановлены") }, Modifier.weight(1f), enabled = idle) { Text("Приостановить") }
+                    else OutlinedButton({ onChangeMany(members.map { it.copy(enable = true) }, "Подписки группы «$g» снова работают") }, Modifier.weight(1f), enabled = idle) { Text("Возобновить") }
+                }
+                TextButton({ groupDelete = true }, Modifier.fillMaxWidth(), enabled = idle) { Text("Удалить группу «$g»", color = MaterialTheme.colorScheme.error) }
             }
         } }
         items(shown, key = { it.email }) { u ->
@@ -544,8 +561,18 @@ private fun UsersPage(
     if (adding) AddUsers(groups, servers, { adding = false }) { names, expiry, g, access, day -> adding = false; onAdd(names, expiry, g, access, day) }
     if (extending) {
         val timed = shown.filter { it.expiry > 0 }
-        AlertDialog({ extending = false }, title = { Text("Продлить на месяц?") }, text = { Text(if (timed.isEmpty()) "В группе у всех бессрочный доступ, продлевать нечего." else "Срок увеличится на один месяц у ${timed.size} из ${shown.size}. Закончившиеся доступы снова включатся, месяц для них пойдёт с сегодняшнего дня. Бессрочные не изменятся.") },
+        AlertDialog({ extending = false }, title = { Text("Продлить на месяц?") }, text = { Text(if (timed.isEmpty()) "В группе у всех бессрочный доступ, продлевать нечего." else "Срок увеличится на один месяц у ${timed.size} из ${shown.size}. День продления сохраняется: если доступ заканчивался 24-го, он и дальше будет заканчиваться 24-го. Закончившиеся доступы снова включатся. Бессрочные не изменятся.") },
             confirmButton = { Button({ extending = false; onExtend(timed.mapTo(HashSet()) { it.email }) }, enabled = timed.isNotEmpty()) { Text("Продлить") } }, dismissButton = { TextButton({ extending = false }) { Text("Отмена") } })
+    }
+    group?.let { g ->
+        val members = users.filter { it.group == g }
+        if (groupDate) DatePick(members.maxOfOrNull { it.expiry } ?: 0L, { groupDate = false }) { d ->
+            groupDate = false; onChangeMany(members.map { it.copy(expiry = d, enable = true) }, "У группы «$g» новая дата окончания: ${shortDate(d)}")
+        }
+        if (groupDelete) AlertDialog({ groupDelete = false }, title = { Text("Удалить группу «$g»?") },
+            text = { Text("Пользователи группы (${members.size}) будут удалены со всех серверов, их подписки перестанут работать. Вернуть их нельзя, только создать заново с новыми ссылками.") },
+            confirmButton = { Button({ groupDelete = false; onDeleteMany(members.mapTo(HashSet()) { it.email }) }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Удалить: ${members.size}") } },
+            dismissButton = { TextButton({ groupDelete = false }) { Text("Отмена") } })
     }
     users.firstOrNull { it.email == open }?.let { UserDialog(it, servers, idle, { open = null }, onExtend, onChange, onDelete) }
 }
@@ -554,6 +581,21 @@ private fun term(u: User, now: Long): String = listOfNotNull(
     when { !u.enable && !u.expired(now) -> "Выключен"; u.expiry == 0L -> "Бессрочно"; u.expiry < 0 -> "Срок пойдёт с первого входа"; u.expired(now) -> "Закончился ${date(u.expiry)}"; else -> "до ${date(u.expiry)}" },
     u.group.ifBlank { null }).joinToString(" · ")
 
+private fun shortDate(ms: Long): String = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(ms))
+
+/** Picks a day; the access lasts through its end. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DatePick(current: Long, onClose: () -> Unit, onPick: (Long) -> Unit) {
+    val zone = java.time.ZoneId.systemDefault()
+    val start = (if (current > 0) java.time.Instant.ofEpochMilli(current).atZone(zone).toLocalDate() else java.time.LocalDate.now(zone))
+        .atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    val state = rememberDatePickerState(initialSelectedDateMillis = start)
+    DatePickerDialog(onClose, confirmButton = {
+        TextButton({ state.selectedDateMillis?.let { onPick(Fleet.endOfDay(it / 86_400_000L, zone)) } }, enabled = state.selectedDateMillis != null) { Text("Выбрать") }
+    }, dismissButton = { TextButton(onClose) { Text("Отмена") } }) { DatePicker(state) }
+}
+
 @Composable
 private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () -> Unit, onDone: (List<String>, Long, String, Access, Int) -> Unit) {
     var access by remember { mutableStateOf(Access()) }
@@ -561,6 +603,9 @@ private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () ->
     var text by rememberSaveable { mutableStateOf("") }
     var group by rememberSaveable { mutableStateOf("") }
     var months by rememberSaveable { mutableStateOf(0) }
+    var until by rememberSaveable { mutableStateOf(0L) }
+    var picking by remember { mutableStateOf(false) }
+    if (picking) DatePick(until, { picking = false }) { until = it; months = -1; picking = false }
     val names = text.split('\n', ',', ';').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val bad = names.firstNotNullOfOrNull { n -> runCatching { Fleet.requireName(n) }.exceptionOrNull()?.message }
     AlertDialog(onClose, title = { Text("Новые пользователи") }, text = {
@@ -571,14 +616,16 @@ private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () ->
             Text("Срок для всех", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(0 to "Бессрочно", 1 to "1 месяц", 3 to "3 месяца", 6 to "Полгода", 12 to "Год").forEach { (m, label) -> FilterChip(months == m, { months = m }, { Text(label) }) }
+                FilterChip(months == -1, { picking = true }, { Text(if (months == -1 && until > 0) "До " + shortDate(until) else "Своя дата…") })
             }
+            if (months == -1 && until > 0) Hint("Доступ до конца ${shortDate(until)}. Дальше «Продлить на месяц» сохраняет этот день: каждое ${java.time.Instant.ofEpochMilli(until).atZone(java.time.ZoneId.systemDefault()).dayOfMonth}-е число.")
             AccessFields(access, day, servers, { access = it }, { day = it })
         }
     }, confirmButton = {
         Button({
-            var expiry = 0L; repeat(months) { expiry = Fleet.plusMonth(expiry, System.currentTimeMillis()) }
+            val expiry = if (months == -1) until else Fleet.monthsFromNow(months, System.currentTimeMillis())
             onDone(names, expiry, group.trim(), access, day)
-        }, enabled = names.isNotEmpty() && bad == null) { Text(if (names.size > 1) "Добавить: ${names.size}" else "Добавить") }
+        }, enabled = names.isNotEmpty() && bad == null && (months != -1 || until > 0)) { Text(if (names.size > 1) "Добавить: ${names.size}" else "Добавить") }
     }, dismissButton = { TextButton(onClose) { Text("Отмена") } })
 }
 
@@ -589,6 +636,8 @@ private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose
     var qr by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var access by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    if (picking) DatePick(user.expiry, { picking = false }) { picking = false; onClose(); onChange(user.copy(expiry = it, enable = true)) }
     if (access) {
         var a by remember { mutableStateOf(user.access) }
         var day by remember { mutableStateOf(user.resetDay) }
@@ -613,6 +662,7 @@ private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose
             }
             HorizontalDivider()
             if (user.expiry > 0) TextButton({ onClose(); onExtend(setOf(user.email)) }, enabled = idle) { Text("Продлить на месяц") }
+            TextButton({ picking = true }, enabled = idle) { Text("Дата окончания…") }
             TextButton({ onClose(); onChange(if (user.expiry == 0L) user.copy(expiry = Fleet.plusMonth(0, System.currentTimeMillis())) else user.copy(expiry = 0, enable = true)) }, enabled = idle) {
                 Text(if (user.expiry == 0L) "Ограничить одним месяцем" else "Сделать бессрочным")
             }

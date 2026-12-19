@@ -163,6 +163,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     val latency = remember { mutableStateMapOf<String, Long?>() }
     var settings by rememberSaveable { mutableStateOf(false) }
     var apps by rememberSaveable { mutableStateOf(false) }
+    var logs by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var appliedRouting by remember { mutableStateOf<AppRouting?>(null) }
     var manualInput by rememberSaveable { mutableStateOf<String?>(null) }
@@ -218,14 +219,16 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
             work { Connection.connect(context, node, now) }
         }
     }
-    BackHandler(settings && !apps) { settings = false }
+    BackHandler(settings && !apps && !logs) { settings = false }
     BackHandler(apps) { leaveApps() }
+    BackHandler(logs) { logs = false }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (apps) IconButton({ leaveApps() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+            else if (logs) IconButton({ logs = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
             else if (settings) IconButton({ settings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
-            Text(if (apps) "Приложения" else if (settings) "Настройки" else "PanksVPN", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
+            Text(if (apps) "Приложения" else if (logs) "Журнал WDTT" else if (settings) "Настройки" else "PanksVPN", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
             if (!settings) {
                 var menu by remember { mutableStateOf(false) }
                 Box {
@@ -249,11 +252,13 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
         }
     }) { inner ->
         if (apps) AppsScreen(Modifier.padding(inner), state.routing) { next -> scope.launch { repo.edit { it.copy(routing = next) } } }
+        // The engine's own log screen: the same one as in WDTT, with copying and the error filter.
+        else if (logs) Box(Modifier.padding(inner).testTag("logs")) { com.wdtt.plus.ui.LogsTab() }
         else if (settings) SettingsScreen(Modifier.padding(inner), link.phase != Phase.OFF, state.autoFailover, state.routing,
             serverRouting = state.serverRouting, serverRules = state.subscriptions.mapNotNull { it.routingProfile }.firstOrNull()?.let { it.name.ifBlank { "без названия" } },
             onServerRouting = { on -> work { repo.edit { it.copy(serverRouting = on) } } },
             onApps = { if (link.phase != Phase.OFF) appliedRouting = state.routing; apps = true },
-            onFailover = { on -> work { repo.edit { it.copy(autoFailover = on) } } }, rulesNote = link.rules,
+            onFailover = { on -> work { repo.edit { it.copy(autoFailover = on) } } }, rulesNote = link.rules, onLogs = { logs = true },
             onWdtt = link.phase != Phase.OFF && state.allNodes.firstOrNull { it.id == link.nodeId }?.kind == NodeKind.WDTT)
         else LazyColumn(Modifier.fillMaxSize().padding(inner), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -495,7 +500,7 @@ internal fun latencyLabel(node: Node, latency: Map<String, Long?>): Pair<String,
 private fun SettingsScreen(
     modifier: Modifier, connected: Boolean, failover: Boolean, routing: AppRouting,
     serverRouting: Boolean, serverRules: String?, onServerRouting: (Boolean) -> Unit,
-    onApps: () -> Unit, onFailover: (Boolean) -> Unit, rulesNote: String = "", onWdtt: Boolean = false,
+    onApps: () -> Unit, onFailover: (Boolean) -> Unit, rulesNote: String = "", onWdtt: Boolean = false, onLogs: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val store = remember { SettingsStore(context) }
@@ -546,6 +551,16 @@ private fun SettingsScreen(
         Text("Доступ через VK для серверов WDTT", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
         VkAuthorizedSettings(store, Connection.WDTT_PROFILE, connected, hashes)
         if (!guest) TextButton({ editing = hashes.joinToString("\n") }, enabled = !connected) { Text(if (hashes.isEmpty()) "Добавить ВК-хеши" else "Изменить ВК-хеши (${hashes.size})") }
+        Surface(onClick = onLogs, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.testTag("open-logs")) {
+            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Журнал WDTT", style = MaterialTheme.typography.titleMedium)
+                    Text("Что происходит при подключении к серверам «(БС)». Если WDTT не работает, скопируйте журнал и отправьте администратору.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
         UpdateCard()
         TextButton({ scope.launch { UpdateState.check(context, manual = true) } }) { Text("Проверить обновления") }
         Text("PanksVPN ${BuildConfig.VERSION_NAME}. Свободная программа по лицензии GPL-3.0, основана на WDTT-Plus (TARVIS) и Xray-core.",

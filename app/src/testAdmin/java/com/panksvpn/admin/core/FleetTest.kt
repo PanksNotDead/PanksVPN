@@ -99,7 +99,10 @@ class FleetTest {
         val z = ZoneId.of("UTC"); fun t(s: String) = java.time.Instant.parse(s).toEpochMilli()
         val now = t("2026-12-17T10:00:00Z")
         assertEquals(t("2027-02-28T09:00:00Z"), Fleet.plusMonth(t("2027-01-31T09:00:00Z"), now, z))
-        assertEquals(t("2027-01-17T10:00:00Z"), Fleet.plusMonth(t("2026-01-01T00:00:00Z"), now, z))
+        assertEquals("the renewal day stays the 1st", t("2027-01-01T00:00:00Z"), Fleet.plusMonth(t("2026-01-01T00:00:00Z"), now, z))
+        assertEquals("renewed late, still the 24th", t("2026-12-24T20:59:59Z"), Fleet.plusMonth(t("2026-11-24T20:59:59Z"), now, z))
+        assertEquals(t("2027-01-24T20:59:59Z"), Fleet.plusMonth(t("2026-12-24T20:59:59Z"), now, z))
+        assertEquals(t("2027-01-24T23:59:59Z"), Fleet.endOfDay(java.time.LocalDate.of(2027, 1, 24).toEpochDay(), z))
         val r = Fleet.extend(listOf(User("a", "", "", 0, true, ""), User("b", "", "", 1, false, "")), now, z)
         assertEquals(0, r[0].expiry); assertTrue(r[1].enable && r[1].expiry > now)
     }

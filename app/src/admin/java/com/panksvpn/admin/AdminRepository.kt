@@ -200,7 +200,9 @@ class AdminRepository private constructor(private val context: Context) {
         return sync(all.map { longer[it.email] ?: it })
     }
 
-    suspend fun deleteUser(email: String): SyncReport { edit { it.copy(deleted = it.deleted + email) }; refresh(); return sync(users(stored.value, live.value)) }
+    suspend fun deleteUser(email: String): SyncReport = deleteUsers(setOf(email))
+
+    suspend fun deleteUsers(emails: Set<String>): SyncReport { edit { it.copy(deleted = it.deleted + emails) }; refresh(); return sync(users(stored.value, live.value)) }
 
     suspend fun addExisting(name: String, url: String, token: String): Server {
         val clean = Fleet.cleanPanelUrl(url)
