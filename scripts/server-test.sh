@@ -6,6 +6,13 @@ root="$(cd "$(dirname "$0")/.." && pwd)"; D=vpn.panks.test
 fail() { sudo ss -ltnp >&2; echo "AssertionError: $1" >&2; sudo tail -n 40 /var/log/panksvpn-install.log >&2 || true; sudo journalctl -u x-ui -n 25 --no-pager >&2 || true; exit 1; }
 echo "127.0.0.1 $D" | sudo tee -a /etc/hosts > /dev/null
 sudo systemctl stop apache2 nginx 2> /dev/null || true
+# Newer runners keep a helper on 127.0.0.2:443; a real VPN server needs that port, so it is moved out of the way.
+if sudo ss -Hltnp 'sport = :443' | grep -q outbound-proxy; then
+  unit="$(systemctl list-units --type=service --no-legend 2>/dev/null | awk '{print $1}' | grep -i outbound | head -1 || true)"
+  echo "Port 443 is held by outbound-proxy (unit: ${unit:-none}), stopping it for the test"
+  if [ -n "$unit" ]; then sudo systemctl stop "$unit"; else sudo pkill -x outbound-proxy || true; fi
+  sleep 1
+fi
 echo "Listening before the test:"; sudo ss -ltnup
 prepare() { # mode
   dir="$(mktemp -d)"; cp "$root/app/src/admin/assets/install-server.sh" "$root/app/src/main/assets/deploy.sh" "$dir/"; cp "$2" "$dir/wdtt-server"
