@@ -221,14 +221,19 @@ func (s *WdttService) replaceLink(clientID int, host, link string) error {
 		return err
 	}
 	inputs := make([]ExternalLinkInput, 0, len(rows)+1)
+	remark := "WDTT " + host
 	for _, row := range rows {
 		if strings.HasPrefix(row.Value, wdttScheme) && strings.EqualFold(wdttHost(row.Value), host) {
+			// The name given by the admin app survives a new link.
+			if strings.TrimSpace(row.Remark) != "" {
+				remark = row.Remark
+			}
 			continue
 		}
 		inputs = append(inputs, ExternalLinkInput{Kind: row.Kind, Value: row.Value, Remark: row.Remark, Enable: row.Enable, ExpiryTime: row.ExpiryTime, NamePrefix: row.NamePrefix})
 	}
 	if link != "" {
-		inputs = append(inputs, ExternalLinkInput{Kind: model.ExternalLinkKindLink, Value: link, Remark: "WDTT " + host})
+		inputs = append(inputs, ExternalLinkInput{Kind: model.ExternalLinkKindLink, Value: link, Remark: remark})
 	}
 	return s.clientService.SetExternalLinksForRecord(clientID, inputs)
 }
