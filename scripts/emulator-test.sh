@@ -13,7 +13,7 @@ JSON
 ./xray-host run -c "/tmp/server$1.json" > "$OUT/server-$1.log" 2>&1 & }
 server 18443; FIRST=$!
 server 18444; SECOND=$!
-finish() { code=$?; if [ "$code" != 0 ]; then ui; echo "Error: on screen now: $(grep -oE '(text|content-desc)="[^"]+"' "$OUT/ui.xml" | cut -d'"' -f2 | tr '\n' '|' | cut -c1-700)"; adb logcat -d -s PanksAdmin | tail -12 | cut -c1-160 | sed "s/^/Error: /"; fi; adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $FIRST $SECOND 2>/dev/null || true; }
+finish() { code=$?; if [ "$code" != 0 ]; then ui; echo "Error: on screen now: $(grep -oE '(text|content-desc)="[^"]+"' "$OUT/ui.xml" | cut -d'"' -f2 | tr '\n' '|' | cut -c1-700)"; adb logcat -d -s PanksAdmin | tail -12 | cut -c1-160 | sed "s/^/Error: /"; fi; adb exec-out screencap -p > "$OUT/last.png" || true; adb logcat -d > "$OUT/logcat.txt" || true; kill $FIRST $SECOND ${SUBSRV:-} 2>/dev/null || true; pkill -f subserver.py 2>/dev/null || true; }
 trap finish EXIT
 
 ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb exec-out cat /sdcard/ui.xml 2>/dev/null > "$OUT/ui.xml" || true; }
@@ -101,7 +101,7 @@ if [ -n "${3:-}" ]; then
   adb uninstall $PKG > /dev/null
   adb install -r "$3"; adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
   RULES='{"Name":"Тест","GlobalProxy":"true","RouteOrder":"block-direct-proxy","DirectIp":["1.1.1.1/32"],"BlockIp":["1.0.0.1/32"],"DirectSites":[],"BlockSites":[],"ProxySites":[],"ProxyIp":[]}'
-  mkdir -p /tmp/sub && python3 - "$ID" "$RULES" <<'PY' &
+  cat > /tmp/subserver.py <<'PY'
 import base64, http.server, sys
 uid, rules = sys.argv[1], sys.argv[2]
 body = base64.b64encode(f"vless://{uid}@10.0.2.2:18443?type=tcp#%F0%9F%87%AB%F0%9F%87%AE%20Finland\n".encode())
@@ -117,6 +117,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.HTTPServer(("0.0.0.0", 18080), H).serve_forever()
 PY
+  # Its own output file: a background program holding the script's output keeps the CI step open.
+  python3 /tmp/subserver.py "$ID" "$RULES" > "$OUT/subscription-server.log" 2>&1 < /dev/null &
   SUBSRV=$!
   adb shell am start -W -n $PKG/com.panksvpn.client.ClientActivity
   wait_text "Отключено"
