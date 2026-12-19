@@ -13,11 +13,16 @@ data class PanelStatus(
     val cpu: Int = 0, val memory: Int = 0, val disk: Int = 0, val uptime: Long = 0,
     val up: Long = 0, val down: Long = 0, val xrayRunning: Boolean = false, val version: String = "",
     val online: List<String> = emptyList(), val wdttInstalled: Boolean = false, val wdttRunning: Boolean = false, val wdttConnections: Int = 0,
+    /** Bytes through the network card since the server started. */
+    val sent: Long = 0, val received: Long = 0,
+    /** Bytes of all VLESS connections since their last reset. */
+    val vpnUp: Long = 0, val vpnDown: Long = 0,
 )
 
 data class PanelClient(
     val email: String, val uuid: String, val subId: String, val expiry: Long, val enable: Boolean,
     val group: String, val updatedAt: Long, val used: Long,
+    val comment: String = "", val resetDay: Int = 0,
 )
 
 class ExternalLink(val kind: String, val value: String, val remark: String, val raw: JSONObject)
@@ -39,6 +44,7 @@ class PanelApi(private val http: PanelHttp) {
             val total = m.optDouble("total"); if (total > 0) (m.optDouble("current") / total * 100).toInt().coerceIn(0, 100) else 0
         } ?: 0
         val wdtt = runCatching { get("/wdtt/status") as? JSONObject }.getOrNull()
+        val inbounds = runCatching { objects(get("/inbounds/list") as? JSONArray) }.getOrDefault(emptyList())
         return PanelStatus(
             cpu = s.optDouble("cpu", 0.0).toInt().coerceIn(0, 100), memory = percent("mem"), disk = percent("disk"), uptime = s.optLong("uptime"),
             up = s.optJSONObject("netIO")?.optLong("up") ?: 0, down = s.optJSONObject("netIO")?.optLong("down") ?: 0,
@@ -46,13 +52,16 @@ class PanelApi(private val http: PanelHttp) {
             online = strings(post("/clients/onlines") as? JSONArray),
             wdttInstalled = wdtt?.optBoolean("installed") == true, wdttRunning = wdtt?.optBoolean("running") == true,
             wdttConnections = wdtt?.optInt("activeConnections") ?: 0,
+            sent = s.optJSONObject("netTraffic")?.optLong("sent") ?: 0, received = s.optJSONObject("netTraffic")?.optLong("recv") ?: 0,
+            vpnUp = inbounds.sumOf { it.optLong("up") }, vpnDown = inbounds.sumOf { it.optLong("down") },
         )
     }
 
     fun clients(): List<PanelClient> = objects(get("/clients/list") as? JSONArray).map { c ->
         val t = c.optJSONObject("traffic")
         PanelClient(c.optString("email"), c.optString("uuid"), c.optString("subId"), c.optLong("expiryTime"), c.optBoolean("enable", true),
-            c.optString("group"), c.optLong("updatedAt"), (t?.optLong("up") ?: 0) + (t?.optLong("down") ?: 0))
+            c.optString("group"), c.optLong("updatedAt"), (t?.optLong("up") ?: 0) + (t?.optLong("down") ?: 0),
+            c.optString("comment"), if (c.optString("trafficReset") == "monthly") c.optInt("trafficResetDay", 0) else 0)
     }
 
     fun vlessInbounds(): List<Pair<Int, Boolean>> = objects(get("/inbounds/list") as? JSONArray)
@@ -67,13 +76,34 @@ class PanelApi(private val http: PanelHttp) {
         if (inbounds.isEmpty()) throw PanelException("На сервере нет включённого подключения VLESS")
         post("/clients/add", JSONObject().put("inboundIds", JSONArray(inbounds.map { it.first })).put("client", JSONObject()
             .put("id", client.uuid).put("email", client.email).put("subId", client.subId).put("expiryTime", client.expiry).put("enable", client.enable)
-            .put("group", client.group).put("flow", if (inbounds.all { it.second }) "xtls-rprx-vision" else "").put("totalGB", 0).put("limitIp", 0)))
+            .put("group", client.group).put("flow", if (inbounds.all { it.second }) "xtls-rprx-vision" else "").put("totalGB", 0).put("limitIp", 0)
+            .put("comment", client.comment).put("trafficReset", reset(client.resetDay)).put("trafficResetDay", client.resetDay.coerceAtLeast(1))))
     }
 
     fun update(client: PanelClient) {
         post("/clients/update/${enc(client.email)}", JSONObject().put("email", client.email).put("expiryTime", client.expiry)
-            .put("enable", client.enable).put("group", client.group))
+            .put("enable", client.enable).put("group", client.group).put("comment", client.comment)
+            .put("trafficReset", reset(client.resetDay)).put("trafficResetDay", client.resetDay.coerceAtLeast(1)))
     }
+
+    private fun reset(day: Int) = if (day in 1..31) "monthly" else "never"
+
+    /**
+     * Connection names show only the server: its flag and name, never the person's name or days left.
+     * Returns true when something changed.
+     */
+    fun setNaming(remark: String, resetDay: Int): Boolean {
+        post("/panks/inbounds", JSONObject().put("remark", remark).put("resetDay", resetDay))
+        val settings = settings()
+        if (settings.optString("remarkTemplate") == NAME_TEMPLATE) return false
+        settings.put("remarkTemplate", NAME_TEMPLATE)
+        post("/setting/update", settings)
+        // The subscription server reads the template when it starts.
+        restartPanel()
+        return true
+    }
+
+    fun wdttDelete(email: String) { post("/wdtt/del", JSONObject().put("email", email)) }
 
     fun delete(email: String) { post("/clients/del/${enc(email)}") }
     fun ownLinks(email: String): List<String> = strings(get("/clients/links/${enc(email)}") as? JSONArray)
@@ -104,7 +134,7 @@ class PanelApi(private val http: PanelHttp) {
     fun configure(domain: String, name: String, cert: String, subPort: Int, subPath: String, shortId: String, routing: String = "") {
         val settings = settings()
         val link = RoutingPresets.link(routing)
-        settings.put("subEnableRouting", link.isNotEmpty()).put("subRoutingRules", link)
+        settings.put("subEnableRouting", link.isNotEmpty()).put("subRoutingRules", link).put("remarkTemplate", NAME_TEMPLATE)
         settings.put("subEnable", true).put("subPort", subPort).put("subPath", subPath).put("subDomain", "").put("subListen", "")
             .put("subCertFile", "$cert/fullchain.pem").put("subKeyFile", "$cert/privkey.pem").put("subTitle", "PanksVPN").put("subUpdates", 6)
         post("/setting/update", settings)

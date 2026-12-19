@@ -92,6 +92,14 @@ import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.panksvpn.core.AppRouting
+import com.panksvpn.ui.UpdateCard
+import com.panksvpn.ui.UpdateState
+import com.panksvpn.core.Flags
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.RadioButton
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.mutableStateListOf
 import com.panksvpn.ui.Good
 import com.panksvpn.ui.Indigo
 import com.panksvpn.ui.PanksTheme
@@ -160,6 +168,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     var manualInput by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmAdd by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<Node?>(null) }
+    val refreshing = remember { mutableStateListOf<String>() }
 
     fun work(block: suspend () -> Unit) {
         if (busy) return
@@ -193,6 +202,8 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
 
     LaunchedEffect(Unit) {
         repo.load()
+        // Opening the app brings subscriptions whose interval has passed up to date.
+        scope.launch { runCatching { repo.refresh(onlyStale = true) } }
         if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     // A link opened from a browser or a message is added only after the person agrees.
@@ -241,7 +252,9 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
         else if (settings) SettingsScreen(Modifier.padding(inner), link.phase != Phase.OFF, state.autoFailover, state.routing,
             serverRouting = state.serverRouting, serverRules = state.subscriptions.mapNotNull { it.routingProfile }.firstOrNull()?.let { it.name.ifBlank { "без названия" } },
             onServerRouting = { on -> work { repo.edit { it.copy(serverRouting = on) } } },
-            onApps = { if (link.phase != Phase.OFF) appliedRouting = state.routing; apps = true }) { on -> work { repo.edit { it.copy(autoFailover = on) } } }
+            onApps = { if (link.phase != Phase.OFF) appliedRouting = state.routing; apps = true },
+            onFailover = { on -> work { repo.edit { it.copy(autoFailover = on) } } }, rulesNote = link.rules,
+            onWdtt = link.phase != Phase.OFF && state.allNodes.firstOrNull { it.id == link.nodeId }?.kind == NodeKind.WDTT)
         else LazyColumn(Modifier.fillMaxSize().padding(inner), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 PowerPanel(link, state.allNodes.firstOrNull { it.id == link.nodeId } ?: state.selected, busy) {
@@ -264,15 +277,40 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
                     if (link.phase != Phase.OFF) Connection.connect(context, node, repo.state.value)
                 }
             }
-            fun ping(nodes: List<Node>) = nodes.forEach { n -> scope.launch { latency[n.id] = repo.latency(n) } }
+            fun ping(nodes: List<Node>) = nodes.forEach { n ->
+                latency.remove(n.id)
+                scope.launch {
+                    latency[n.id] = if (n.kind == NodeKind.WDTT) {
+                        // The app itself bypasses the WDTT tunnel; the delay comes from the engine's last WireGuard handshake.
+                        if (link.nodeId == n.id && link.phase == Phase.ON) TunnelManager.handshakeRttMs.value ?: MEASURING else NEEDS_CONNECTION
+                    } else repo.latency(n)
+                }
+            }
+            fun refresh(sub: Subscription) {
+                if (sub.id in refreshing) return
+                refreshing += sub.id
+                scope.launch {
+                    val message = try {
+                        val done = repo.refresh(sub.id).firstOrNull()
+                        when {
+                            done == null -> "Подписка не найдена"
+                            done.error.isNotBlank() -> "Не обновлено: ${done.error}"
+                            else -> "«${done.title}» обновлена: серверов ${done.nodes.size}"
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { "Не получилось обновить. Попробуйте ещё раз." }
+                    finally { refreshing -= sub.id }
+                    snackbar.showSnackbar(message)
+                }
+            }
+            item { UpdateCard() }
             items(state.subscriptions, key = { "s" + it.id }) { sub ->
-                Group(sub.title, subtitle(sub, context), sub.error, sub.nodes, state.selected?.id, link, latency, ::choose,
-                    onPing = { ping(sub.nodes) }, onRefresh = { work { repo.refresh(sub.id) } }, onDelete = { work { repo.remove(subscriptionId = sub.id) } },
-                    usage = if (sub.total > 0) (sub.used.toFloat() / sub.total).coerceIn(0f, 1f) else null)
+                Group(sub.title, sub, sub.nodes, state.selected?.id, link, latency, ::choose,
+                    onPing = { ping(sub.nodes) }, onRefresh = { refresh(sub) }, refreshing = sub.id in refreshing,
+                    onDelete = { work { repo.remove(subscriptionId = sub.id) } }, onHours = { h -> scope.launch { repo.setHours(sub.id, h) } })
             }
             if (state.manual.isNotEmpty()) item {
-                Group("Добавленные вручную", "", "", state.manual, state.selected?.id, link, latency, ::choose, onPing = { ping(state.manual) },
-                    onRefresh = null, onDelete = null, usage = null, onDeleteNode = { n -> work { repo.remove(nodeId = n.id) } })
+                Group("Добавленные вручную", null, state.manual, state.selected?.id, link, latency, ::choose, onPing = { ping(state.manual) },
+                    onRefresh = null, refreshing = false, onDelete = null, onDeleteNode = { n -> work { repo.remove(nodeId = n.id) } })
             }
         }
     }
@@ -294,13 +332,6 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     }
 }
 
-
-private fun subtitle(sub: Subscription, context: android.content.Context): String = buildList {
-    if (sub.total > 0) add("${Formatter.formatShortFileSize(context, sub.used)} из ${Formatter.formatShortFileSize(context, sub.total)}")
-    if (sub.expiresAt > 0) add((if (sub.expiresAt < System.currentTimeMillis()) "закончилась " else "до ") +
-        DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(sub.expiresAt)))
-    if (sub.urls.size > 1) add("источников: ${sub.urls.size}")
-}.joinToString(" · ")
 
 private fun phaseText(phase: Phase): String = when (phase) {
     Phase.OFF -> "Отключено"
@@ -347,38 +378,54 @@ private fun Notice(text: String) = Surface(color = MaterialTheme.colorScheme.sur
 
 @Composable
 private fun Group(
-    title: String, subtitle: String, error: String, nodes: List<Node>, selected: String?, link: ConnectionUi, latency: Map<String, Long?>,
-    onChoose: (Node) -> Unit, onPing: () -> Unit, onRefresh: (() -> Unit)?, onDelete: (() -> Unit)?, usage: Float?, onDeleteNode: ((Node) -> Unit)? = null,
+    title: String, sub: Subscription?, nodes: List<Node>, selected: String?, link: ConnectionUi, latency: Map<String, Long?>,
+    onChoose: (Node) -> Unit, onPing: () -> Unit, onRefresh: (() -> Unit)?, refreshing: Boolean, onDelete: (() -> Unit)?,
+    onHours: ((Int) -> Unit)? = null, onDeleteNode: ((Node) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var hours by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
         Column {
-            Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = 18.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (sub != null) Text(updatedLine(sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("updated"))
                 }
                 IconButton(onPing) { Icon(Icons.Filled.Speed, "Проверить доступность") }
-                onRefresh?.let { IconButton(it) { Icon(Icons.Filled.Refresh, "Обновить подписку") } }
-                onDelete?.let { IconButton({ confirm = true }) { Icon(Icons.Filled.Delete, "Удалить подписку") } }
+                onRefresh?.let { refresh ->
+                    IconButton(refresh, enabled = !refreshing, modifier = Modifier.testTag("refresh")) {
+                        if (refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Filled.Refresh, "Обновить подписку")
+                    }
+                }
+                if (onDelete != null) Box {
+                    IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "Ещё") }
+                    DropdownMenu(menu, { menu = false }) {
+                        if (onHours != null) DropdownMenuItem({ Text("Автообновление: каждые ${sub?.updateHours ?: 12} ч") }, { menu = false; hours = true })
+                        DropdownMenuItem({ Text("Удалить подписку", color = MaterialTheme.colorScheme.error) }, { menu = false; confirm = true })
+                    }
+                }
             }
-            usage?.let { used -> LinearProgressIndicator(progress = { used }, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) }
-            if (error.isNotBlank()) Text("Не обновлено: $error", Modifier.padding(horizontal = 18.dp, vertical = 4.dp), color = Warn, style = MaterialTheme.typography.bodySmall)
+            if (sub != null) SubscriptionInfo(sub)
             nodes.forEach { node ->
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val active = link.phase != Phase.OFF && link.nodeId == node.id
+                val (flag, name) = remember(node.name) { Flags.split(node.name) }
                 Row(Modifier.fillMaxWidth().background(if (node.id == selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f) else Color.Transparent)
-                    .selectable(node.id == selected, role = Role.RadioButton) { onChoose(node) }.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(when {
-                        active && link.phase == Phase.ON -> Good; active -> Warn; node.id == selected -> Violet; else -> MaterialTheme.colorScheme.outline
-                    }))
-                    Spacer(Modifier.width(14.dp))
+                    .selectable(node.id == selected, role = Role.RadioButton) { onChoose(node) }.padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val dot = when { active && link.phase == Phase.ON -> Good; active -> Warn; node.id == selected -> Violet; else -> MaterialTheme.colorScheme.outline }
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                        if (flag != null) Text(flag, fontSize = 26.sp) else Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+                        if (flag != null) Box(Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface).padding(2.dp).clip(CircleShape).background(dot))
+                    }
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                         Text(if (node.kind == NodeKind.WDTT) "WDTT через VK" else node.protocol.uppercase(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    latencyLabel(node, active, link, latency)?.let { (text, ms) ->
-                        Text(text, style = MaterialTheme.typography.bodySmall, color = when {
+                    latencyLabel(node, latency)?.let { (text, ms) ->
+                        Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("latency"), color = when {
                             ms == null -> MaterialTheme.colorScheme.onSurfaceVariant; ms < 0 -> MaterialTheme.colorScheme.error; ms > 300 -> Warn; else -> Good })
                     }
                     onDeleteNode?.let { IconButton({ it(node) }, enabled = !active) { Icon(Icons.Filled.Delete, "Удалить сервер") } }
@@ -388,30 +435,67 @@ private fun Group(
     }
     if (confirm) AlertDialog({ confirm = false }, title = { Text("Удалить подписку?") }, text = { Text("«$title» и её серверы исчезнут с этого устройства. Вернуть их можно по той же ссылке.") },
         confirmButton = { Button({ confirm = false; onDelete?.invoke() }) { Text("Удалить") } }, dismissButton = { TextButton({ confirm = false }) { Text("Отмена") } })
+    if (hours && onHours != null) AlertDialog({ hours = false }, title = { Text("Автообновление") }, text = {
+        Column {
+            Text("Как часто обновлять подписку, даже когда приложение закрыто.", style = MaterialTheme.typography.bodyMedium)
+            listOf(1, 3, 6, 12, 24).forEach { h ->
+                Row(Modifier.fillMaxWidth().selectable(sub?.updateHours == h, role = Role.RadioButton) { hours = false; onHours(h) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(sub?.updateHours == h, null); Spacer(Modifier.width(10.dp)); Text(if (h == 1) "Каждый час" else "Каждые $h ч")
+                }
+            }
+        }
+    }, confirmButton = { TextButton({ hours = false }) { Text("Закрыть") } })
 }
 
-/**
- * The connected server shows the delay measured inside the tunnel. WDTT has no
- * other honest number: its UDP port ignores strangers and the app itself bypasses
- * the WDTT tunnel, so it is measured from the engine's WireGuard handshakes.
- */
-internal fun latencyLabel(node: Node, active: Boolean, link: ConnectionUi, latency: Map<String, Long?>): Pair<String, Long?>? {
-    if (active && link.phase != Phase.OFF && link.delay >= 0) return "${link.delay} мс" to link.delay
-    if (node.kind == NodeKind.WDTT) return when {
-        active && link.phase != Phase.OFF -> "измеряю…" to null
-        node.id in latency -> "при подключении" to null
-        else -> null
+private fun updatedLine(sub: Subscription): String {
+    val updated = if (sub.updatedAt > 0) DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(sub.updatedAt)) else "ещё не обновлялась"
+    return "$updated · автообновление ${sub.updateHours} ч"
+}
+
+/** Traffic, the client id and the owner's message, as Happ shows them. */
+@Composable
+private fun SubscriptionInfo(sub: Subscription) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(13.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.CenterStart) {
+            if (sub.total > 0) Box(Modifier.fillMaxHeight().fillMaxWidth((sub.used.toFloat() / sub.total).coerceIn(0f, 1f)).background(Violet.copy(alpha = 0.55f)))
+            Text("${Formatter.formatShortFileSize(context, sub.used)} / ${if (sub.total > 0) Formatter.formatShortFileSize(context, sub.total) else "∞"}",
+                Modifier.fillMaxWidth().testTag("traffic"), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+        }
+        val expiry = when { sub.expiresAt <= 0 -> "Бессрочно"; sub.expiresAt < System.currentTimeMillis() -> "Закончилась " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(sub.expiresAt))
+            else -> "Действует до " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(sub.expiresAt)) }
+        Text(expiry, style = MaterialTheme.typography.bodySmall, color = if (sub.expiresAt in 1 until System.currentTimeMillis()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (sub.clientId.isNotBlank()) Text("ID ${sub.clientId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("client-id").clickable {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("ID", sub.clientId))
+            })
+        if (sub.announce.isNotBlank()) Text(sub.announce, style = MaterialTheme.typography.bodySmall)
+        if (sub.urls.size > 1) Text("Источников подписки: ${sub.urls.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (sub.error.isNotBlank()) Text("Не обновлено: ${sub.error}", color = Warn, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** Codes for a WDTT server that was asked: its delay is known only while it is connected. */
+internal const val NEEDS_CONNECTION = -2L
+internal const val MEASURING = -3L
+
+/** Shown only after the ping button: nothing is measured behind the person's back. */
+internal fun latencyLabel(node: Node, latency: Map<String, Long?>): Pair<String, Long?>? {
     if (node.id !in latency) return null
     val ms = latency[node.id]
-    return when { ms == null || ms < 0 -> "нет ответа" to -1L; else -> "$ms мс" to ms }
+    return when {
+        ms == NEEDS_CONNECTION -> "только при подключении" to null
+        ms == MEASURING -> "измеряю…" to null
+        ms == null || ms < 0 -> "нет ответа" to -1L
+        else -> "$ms мс" to ms
+    }
 }
 
 @Composable
 private fun SettingsScreen(
     modifier: Modifier, connected: Boolean, failover: Boolean, routing: AppRouting,
     serverRouting: Boolean, serverRules: String?, onServerRouting: (Boolean) -> Unit,
-    onApps: () -> Unit, onFailover: (Boolean) -> Unit,
+    onApps: () -> Unit, onFailover: (Boolean) -> Unit, rulesNote: String = "", onWdtt: Boolean = false,
 ) {
     val context = LocalContext.current
     val store = remember { SettingsStore(context) }
@@ -438,8 +522,14 @@ private fun SettingsScreen(
                     Text("Правила маршрутизации с сервера", style = MaterialTheme.typography.titleMedium)
                     Text(when {
                         serverRules == null -> "Сервер пока не прислал правил. Они загрузятся вместе с подпиской."
-                        else -> "Профиль «$serverRules»: какие сайты открывать напрямую, через VPN или блокировать. Обновляется вместе с подпиской. Действует для VLESS и других протоколов Xray после переподключения."
+                        else -> "Профиль «$serverRules»: какие сайты открывать напрямую, через VPN или блокировать. Обновляется вместе с подпиской и сразу применяется. Действует для VLESS и других протоколов Xray."
                     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val now = when {
+                        onWdtt && serverRules != null -> "Сейчас подключён WDTT: он передаёт весь трафик через туннель, правила на него не действуют."
+                        else -> rulesNote
+                    }
+                    if (now.isNotBlank()) Text(now, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp).testTag("rules-note"),
+                        color = if (now.startsWith("Ядро")) MaterialTheme.colorScheme.error else Good)
                 }
                 Spacer(Modifier.width(12.dp)); Switch(serverRouting, onServerRouting, modifier = Modifier.testTag("server-routing"))
             }
@@ -456,6 +546,8 @@ private fun SettingsScreen(
         Text("Доступ через VK для серверов WDTT", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
         VkAuthorizedSettings(store, Connection.WDTT_PROFILE, connected, hashes)
         if (!guest) TextButton({ editing = hashes.joinToString("\n") }, enabled = !connected) { Text(if (hashes.isEmpty()) "Добавить ВК-хеши" else "Изменить ВК-хеши (${hashes.size})") }
+        UpdateCard()
+        TextButton({ scope.launch { UpdateState.check(context, manual = true) } }) { Text("Проверить обновления") }
         Text("PanksVPN ${BuildConfig.VERSION_NAME}. Свободная программа по лицензии GPL-3.0, основана на WDTT-Plus (TARVIS) и Xray-core.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
     }

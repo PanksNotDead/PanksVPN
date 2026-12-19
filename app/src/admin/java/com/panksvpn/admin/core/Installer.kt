@@ -6,7 +6,7 @@ import java.util.Base64
 data class InstallForm(
     val name: String = "", val host: String = "", val sshPort: String = "22", val user: String = "root", val password: String = "",
     val domain: String = "", val panelPort: String = "2053", val subPort: String = "2096", val wdttPort: String = "56000",
-    val html: String = "", val acceptTerms: Boolean = false,
+    val html: String = "", val acceptTerms: Boolean = false, val country: String = "",
 ) {
     /** The first problem in plain words, or null when the installation may start. */
     fun problem(): String? {

@@ -93,6 +93,63 @@ echo "OK only the selected app uses the VPN"
 tap "Отключить"; wait_text 'text="Отключено"'
 no_crash "$PKG"
 echo "OK disconnect, no client crashes"
+
+# Routing rules from a subscription, the way 3x-ui sends them. The test build reads the subscription over plain HTTP
+# from the host. 1.1.1.1 must go direct (absent from the server log but answering), 1.0.0.1 must be blocked,
+# 9.9.9.9 must go through the server.
+if [ -n "${3:-}" ]; then
+  adb uninstall $PKG > /dev/null
+  adb install -r "$3"; adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+  RULES='{"Name":"Тест","GlobalProxy":"true","RouteOrder":"block-direct-proxy","DirectIp":["1.1.1.1/32"],"BlockIp":["1.0.0.1/32"],"DirectSites":[],"BlockSites":[],"ProxySites":[],"ProxyIp":[]}'
+  mkdir -p /tmp/sub && python3 - "$ID" "$RULES" <<'PY' &
+import base64, http.server, sys
+uid, rules = sys.argv[1], sys.argv[2]
+body = base64.b64encode(f"vless://{uid}@10.0.2.2:18443?type=tcp#%F0%9F%87%AB%F0%9F%87%AE%20Finland\n".encode())
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Subscription-Userinfo", "upload=1024; download=2048; total=0; expire=0")
+        self.send_header("Profile-Title", "base64:" + base64.b64encode("Тестовая подписка".encode()).decode())
+        self.send_header("Announce", "base64:" + base64.b64encode("Продление до 24 числа".encode()).decode())
+        self.send_header("Routing-Enable", "true")
+        self.send_header("Routing", "happ://routing/onadd/" + base64.b64encode(rules.encode()).decode())
+        self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("0.0.0.0", 18080), H).serve_forever()
+PY
+  SUBSRV=$!
+  adb shell am start -W -n $PKG/com.panksvpn.client.ClientActivity
+  wait_text "Отключено"
+  adb shell "am start -a android.intent.action.VIEW -d 'panksvpn://add?url=http%3A%2F%2F10.0.2.2%3A18080%2Fsub%2Fb98vpxlth2ojg3y8' $PKG"
+  wait_text "Добавить подключение?"; tap "Добавить"
+  wait_text "Тестовая подписка"; wait_text "ID b98vpxlth2ojg3y8"; wait_text "Продление до 24 числа"; wait_text " / ∞"
+  adb exec-out screencap -p > "$OUT/10-subscription.png"
+  tap "Обновить подписку"; wait_text "обновлена: серверов 1"
+  tap "Подключить"
+  for _ in $(seq 1 10); do ui; if grep -q 'text="OK"' "$OUT/ui.xml"; then tap OK; break; fi; sleep 1; done
+  wait_text 'text="Подключено"' 45
+  : > "$OUT/server-18443.log.mark"; MARK=$(wc -l < "$OUT/server-18443.log")
+  after() { tail -n +"$((MARK + 1))" "$OUT/server-18443.log"; }
+  answer() { adb shell "printf 'HEAD / HTTP/1.0\r\n\r\n' | toybox nc -w 8 $1 80" 2>/dev/null | head -c 12; }
+  out=$(answer 1.1.1.1); sleep 1
+  [ -n "$out" ] || fail "a direct address did not answer"
+  if after | grep -q "tcp:1.1.1.1:80"; then fail "a direct address went through the server"; fi
+  echo "OK direct rule: 1.1.1.1 answered without the server"
+  out=$(answer 1.0.0.1); sleep 1
+  [ -z "$out" ] || fail "a blocked address answered"
+  if after | grep -q "tcp:1.0.0.1:80"; then fail "a blocked address went through the server"; fi
+  echo "OK block rule: 1.0.0.1 did not answer"
+  answer 9.9.9.9 > /dev/null; sleep 1
+  after | grep -q "tcp:9.9.9.9:80" || fail "other traffic did not go through the server"
+  echo "OK everything else goes through the server"
+  tap "Настройки"; wait_text "Применены правила сервера"; adb exec-out screencap -p > "$OUT/11-rules.png"
+  adb shell input keyevent KEYCODE_BACK; sleep 1
+  tap "Проверить доступность"; wait_text " мс"
+  tap "Отключить"; wait_text 'text="Отключено"'
+  kill $SUBSRV 2>/dev/null || true
+  no_crash "$PKG"
+  echo "OK subscription card, routing rules and ping"
+fi
 # The admin app installs over real SSH on this disposable machine. The domain does not exist, so the installer must
 # stop at the DNS check and the app must show its reason.
 ROOTPW="t$(openssl rand -hex 8)"; echo "root:$ROOTPW" | sudo chpasswd
@@ -119,4 +176,4 @@ wait_text "Домен nowhere.panks-test.invalid не найден" 200; adb exe
 if ls -d /tmp/panksvpn-* > /dev/null 2>&1; then fail "the installer left its files on the server"; fi
 no_crash "com.panksvpn.admin"
 echo "OK admin app: SSH, server key question, upload, installer and its reason"
-echo "::notice title=Emulator::VLESS, per-app routing in both modes, failover in about $((i * 3)) s and the admin app's SSH installation passed"
+echo "::notice title=Emulator::VLESS, server routing rules (direct, block, proxy), per-app routing in both modes, failover in about $((i * 3)) s and the admin app's SSH installation passed"

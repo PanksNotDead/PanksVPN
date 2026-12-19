@@ -11,7 +11,9 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
+import com.panksvpn.admin.core.Access
 import com.panksvpn.admin.core.AdminCodec
+import com.panksvpn.admin.core.Countries
 import com.panksvpn.admin.core.AdminState
 import com.panksvpn.admin.core.Fleet
 import com.panksvpn.admin.core.InstallForm
@@ -135,8 +137,11 @@ class AdminRepository private constructor(private val context: Context) {
         load()
         withContext(Dispatchers.IO) {
             stored.value.servers.filter { it.pendingCert.isNotEmpty() }.forEach { finishSetup(it) }
-            // A server added by hand or reinstalled gets the same rules as the others.
-            stored.value.servers.forEach { runCatching { api(it).setRouting(stored.value.routing) } }
+            // A server added by hand or reinstalled gets the same rules and naming as the others.
+            stored.value.servers.forEach {
+                runCatching { api(it).setRouting(stored.value.routing) }
+                runCatching { api(it).setNaming(Countries.label(it), it.resetDay) }
+            }
         }
         refresh(); return sync(users(stored.value, live.value))
     }
@@ -152,12 +157,12 @@ class AdminRepository private constructor(private val context: Context) {
         }
     }
 
-    suspend fun addUsers(names: List<String>, expiry: Long, group: String): SyncReport {
+    suspend fun addUsers(names: List<String>, expiry: Long, group: String, access: Access = Access(), resetDay: Int = 0): SyncReport {
         if (stored.value.servers.isEmpty()) throw PanelException("Сначала добавьте сервер")
         refresh()
         val known = users(stored.value, live.value)
         names.firstOrNull { n -> known.any { it.email.equals(n, true) } }?.let { throw PanelException("Пользователь «$it» уже есть") }
-        val fresh = names.distinct().map { fleet().newUser(it, expiry, group) }
+        val fresh = names.distinct().map { fleet().newUser(it, expiry, group, access, resetDay) }
         edit { it.copy(deleted = it.deleted - names.toSet()) }
         return sync(known + fresh)
     }
@@ -165,7 +170,17 @@ class AdminRepository private constructor(private val context: Context) {
     suspend fun change(changed: List<User>): SyncReport {
         refresh()
         val byName = changed.associateBy { it.email }
-        return sync(users(stored.value, live.value).map { byName[it.email]?.let { c -> it.copy(expiry = c.expiry, enable = c.enable, group = c.group) } ?: it })
+        return sync(users(stored.value, live.value).map { byName[it.email]?.let { c -> it.copy(expiry = c.expiry, enable = c.enable, group = c.group, access = c.access, resetDay = c.resetDay) } ?: it })
+    }
+
+    /** Name, country and reset day of a server; clients see the new name after the next subscription update. */
+    suspend fun editServer(id: String, name: String, country: String, resetDay: Int): SyncReport {
+        if (name.isBlank()) throw PanelException("Введите название сервера")
+        edit { s -> s.copy(servers = s.servers.map { if (it.id == id) it.copy(name = name.trim().take(40), country = country, resetDay = resetDay.coerceIn(0, 31)) else it }) }
+        val server = stored.value.servers.first { it.id == id }
+        withContext(Dispatchers.IO) { retry { api(server).setNaming(Countries.label(server), server.resetDay) } }
+        refresh()
+        return sync(users(stored.value, live.value))
     }
 
     suspend fun extendGroup(emails: Set<String>): SyncReport {
@@ -292,7 +307,7 @@ class AdminRepository private constructor(private val context: Context) {
 
         val subPath = "/" + UUID.randomUUID().toString().take(8) + "/"
         val server = Server(UUID.randomUUID().toString(), form.name.trim(), result.panelUrl, result.token, "https://$domain:${form.subPort.trim()}$subPath",
-            result.username, result.password, form.host.trim(), form.sshPort.trim().toInt(), form.user.trim(), hostKey, result.cert)
+            result.username, result.password, form.host.trim(), form.sshPort.trim().toInt(), form.user.trim(), hostKey, result.cert, form.country)
         // Saved before the next steps: the panel's key is shown only once and must not be lost.
         edit { it.copy(servers = it.servers + server) }
         onStep(100, "Настраиваю панель")
@@ -305,7 +320,7 @@ class AdminRepository private constructor(private val context: Context) {
 
     private suspend fun finishSetup(server: Server) {
         val sub = java.net.URI(server.subBase)
-        retry { api(server).configure(server.domain, server.name, server.pendingCert, sub.port, sub.path, UUID.randomUUID().toString().replace("-", "").take(8), stored.value.routing) }
+        retry { api(server).configure(server.domain, Countries.label(server), server.pendingCert, sub.port, sub.path, UUID.randomUUID().toString().replace("-", "").take(8), stored.value.routing) }
         edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(pendingCert = "") else it }) }
         delay(6_000); retry { api(server).status() }
     }

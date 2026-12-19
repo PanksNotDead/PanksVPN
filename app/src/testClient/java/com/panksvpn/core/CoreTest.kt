@@ -233,4 +233,40 @@ class CoreTest {
         config.put("log", JSONObject().put("loglevel", "warning").put("access", "$dir/access.log"))
         java.io.File(dir, "config.json").writeText(config.toString(2))
     }
+
+    @Test fun flags() {
+        assertEquals("🇫🇮" to "Finland", Flags.split("🇫🇮 Finland"))
+        assertEquals("🇵🇱" to "Poland - ⏳∞D", Flags.split("Poland - ⏳∞D").let { it.first to it.second })
+        assertEquals("🇳🇱", Flags.split("Нидерланды (БС)").first)
+        assertNull("no country in the name", Flags.split("Test-Negr").first)
+        assertNull("a word that only starts like a country", Flags.split("Скорее сервер").first)
+        assertEquals("🇩🇪" to "Германия (БС)", Flags.split("🇩🇪 Германия (БС)"))
+    }
+
+    @Test fun subscriptionIdAndAnnounce() {
+        val sub = Subscription("s", "t", listOf("https://a.example.com:2096/sub/b98vpxlth2ojg3y8"))
+        assertEquals("b98vpxlth2ojg3y8", sub.clientId)
+        assertEquals("Продление до 24 числа", SubscriptionParser.text("base64:" + b64("Продление до 24 числа")))
+        assertEquals("plain", SubscriptionParser.text(" plain "))
+        val back = StateCodec.decode(StateCodec.encode(ClientState(subscriptions = listOf(sub.copy(announce = "hi", updateHours = 3, hoursByUser = true)))))
+        assertEquals("hi", back.subscriptions[0].announce); assertTrue(back.subscriptions[0].hoursByUser); assertEquals(3, back.subscriptions[0].updateHours)
+    }
+
+    @Test fun updateChoice() {
+        assertTrue(com.panksvpn.ui.Updates.newer("1.10.0", "1.9.2")); assertFalse(com.panksvpn.ui.Updates.newer("v1.2.0", "1.2.0"))
+        assertFalse(com.panksvpn.ui.Updates.newer("1.2.0-beta", "1.3.0"))
+        val names = listOf("PanksVPN-client-arm64-v8a.apk", "PanksVPN-client-universal.apk", "PanksVPN-admin-arm64-v8a.apk")
+        assertEquals("PanksVPN-client-arm64-v8a.apk", com.panksvpn.ui.Updates.pickApk(names, "client", listOf("arm64-v8a", "armeabi-v7a")))
+        assertEquals("PanksVPN-client-universal.apk", com.panksvpn.ui.Updates.pickApk(names, "client", listOf("x86_64")))
+        assertNull(com.panksvpn.ui.Updates.pickApk(names, "admin", listOf("x86")))
+        val sha = "a".repeat(64)
+        val json = """[{"tag_name":"v1.3.0","body":"notes","html_url":"https://github.com/PanksNotDead/PanksVPN/releases/tag/v1.3.0","assets":[
+            {"name":"PanksVPN-client-arm64-v8a.apk","browser_download_url":"https://github.com/PanksNotDead/PanksVPN/releases/download/v1.3.0/PanksVPN-client-arm64-v8a.apk"},
+            {"name":"SHA256SUMS","browser_download_url":"https://github.com/PanksNotDead/PanksVPN/releases/download/v1.3.0/SHA256SUMS"}]},
+            {"tag_name":"v1.2.0","assets":[]},
+            {"tag_name":"v9.0.0","draft":true,"assets":[]}]"""
+        val r = com.panksvpn.ui.Updates.parse(json, "client", listOf("arm64-v8a")) { "$sha  PanksVPN-client-arm64-v8a.apk\n" }!!
+        assertEquals("1.3.0", r.version); assertEquals(sha, r.sha256)
+        assertNull("a file from somewhere else is refused", com.panksvpn.ui.Updates.parse(json.replace("github.com/PanksNotDead", "evil.example.com/x"), "client", listOf("arm64-v8a")) { "" })
+    }
 }

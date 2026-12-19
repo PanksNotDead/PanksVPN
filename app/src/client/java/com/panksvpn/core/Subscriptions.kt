@@ -23,16 +23,23 @@ object SubscriptionParser {
             }
         }
         headers[MIRROR_HEADER]?.let { mirrors += it.split(',') }
-        val title = headers["profile-title"].orEmpty().let {
-            if (it.startsWith("base64:")) runCatching { ShareLink.base64(it.drop(7)) }.getOrDefault("") else it
-        }
+        val title = text(headers["profile-title"])
         return ParsedSubscription(nodes.values.toList(), mirrors.mapNotNull(::cleanUrl).distinct(), title.trim().take(80), skipped)
     }
 
+    /** Header text, plain or as "base64:…" the way 3x-ui and Happ send it. */
+    fun text(raw: String?): String = raw.orEmpty().trim().let {
+        if (it.startsWith("base64:")) runCatching { ShareLink.base64(it.drop(7)) }.getOrDefault("") else it
+    }.trim()
+
     /** Only HTTPS: a subscription carries access keys. */
     fun cleanUrl(raw: String): String? = raw.trim().takeIf { value ->
-        runCatching { URI(value).let { it.scheme.equals("https", true) && !it.host.isNullOrBlank() && it.userInfo == null } }.getOrDefault(false)
+        runCatching { URI(value).let { (it.scheme.equals("https", true) || testHttp(it)) && !it.host.isNullOrBlank() && it.userInfo == null } }.getOrDefault(false)
     }
+
+    /** Test builds only: the emulator reaches the test machine over plain HTTP. */
+    @Volatile var allowEmulatorHttp = false
+    private fun testHttp(uri: URI) = allowEmulatorHttp && uri.scheme.equals("http", true) && uri.host == "10.0.2.2"
 }
 
 class SubscriptionUpdater(private val http: HttpGet, private val clock: () -> Long = System::currentTimeMillis) {
@@ -57,7 +64,8 @@ class SubscriptionUpdater(private val http: HttpGet, private val clock: () -> Lo
                 return sub.copy(
                     title = parsed.title.ifBlank { sub.title }, nodes = parsed.nodes, lastGoodUrl = url, updatedAt = clock(),
                     urls = (sub.urls + parsed.mirrors).distinct().take(MAX_SOURCES),
-                    updateHours = reply.headers["profile-update-interval"]?.trim()?.toIntOrNull()?.coerceIn(1, 168) ?: sub.updateHours,
+                    updateHours = if (sub.hoursByUser) sub.updateHours else reply.headers["profile-update-interval"]?.trim()?.toIntOrNull()?.coerceIn(1, 168) ?: sub.updateHours,
+                    announce = SubscriptionParser.text(reply.headers["announce"]).take(500),
                     used = (info["upload"] ?: 0) + (info["download"] ?: 0), total = info["total"] ?: 0,
                     expiresAt = (info["expire"] ?: 0) * 1000, error = "",
                     routing = routingOf(reply.headers),

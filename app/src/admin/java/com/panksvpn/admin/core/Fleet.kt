@@ -16,15 +16,50 @@ data class Server(
     val sshHost: String = "", val sshPort: Int = 22, val sshUser: String = "", val hostKey: String = "",
     /** Certificate folder of a server whose panel is installed but not configured yet. */
     val pendingCert: String = "",
+    /** ISO code of the country, for the flag in connection names. */
+    val country: String = "",
+    /** Day of the month when the server's traffic counters start over, 0 for never. */
+    val resetDay: Int = 0,
 ) {
     val domain: String get() = runCatching { URI(panelUrl).host }.getOrNull().orEmpty().lowercase()
     override fun toString() = "Server($name)"
+}
+
+enum class Protocols(val code: String, val title: String) {
+    BOTH("both", "VLESS и WDTT"), VLESS("vless", "Только VLESS"), WDTT("wdtt", "Только WDTT");
+    val vless get() = this != WDTT
+    val wdtt get() = this != VLESS
+    companion object { fun of(code: String) = entries.firstOrNull { it.code == code } ?: BOTH }
+}
+
+/**
+ * What a person may use, kept in the client's comment on every panel, so any copy of the app
+ * and any server knows it: `panks:p=wdtt;s=a.example.com,b.example.com`.
+ */
+data class Access(val protocols: Protocols = Protocols.BOTH, val domains: Set<String> = emptySet()) {
+    fun allows(server: Server) = domains.isEmpty() || server.domain in domains
+
+    fun encode(): String = if (this == Access()) "" else
+        "panks:p=${protocols.code}" + if (domains.isEmpty()) "" else ";s=" + domains.sorted().joinToString(",")
+
+    companion object {
+        fun decode(comment: String): Access {
+            val tag = comment.substringAfter("panks:", "").takeIf { comment.contains("panks:") } ?: return Access()
+            val parts = tag.split(';').associate { it.substringBefore('=').trim() to it.substringAfter('=', "").trim() }
+            return Access(Protocols.of(parts["p"].orEmpty()), parts["s"].orEmpty().split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet())
+        }
+    }
 }
 
 /** One person on all servers. [servers] are the ids of the servers that already know this person. */
 data class User(
     val email: String, val uuid: String, val subId: String, val expiry: Long, val enable: Boolean, val group: String,
     val used: Long = 0, val servers: Set<String> = emptySet(),
+    val access: Access = Access(),
+    /** Day of the month when the traffic counter starts over, 0 for never. */
+    val resetDay: Int = 0,
+    /** Traffic per server id. */
+    val usage: Map<String, Long> = emptyMap(),
 ) {
     fun expired(now: Long) = expiry in 1..now
 }
@@ -35,13 +70,13 @@ object AdminCodec {
     fun encode(s: AdminState): String = JSONObject().put("v", 1).put("deleted", JSONArray(s.deleted.sorted())).put("routing", s.routing)
         .put("servers", JSONArray(s.servers.map { x ->
             JSONObject().put("id", x.id).put("name", x.name).put("url", x.panelUrl).put("token", x.token).put("sub", x.subBase)
-                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert)
+                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert).put("country", x.country).put("resetDay", x.resetDay)
         })).toString()
 
     fun decode(text: String): AdminState = JSONObject(text).let { root ->
         AdminState(PanelApi.objects(root.optJSONArray("servers")).map { x ->
             Server(x.getString("id"), x.optString("name"), x.getString("url"), x.getString("token"), x.optString("sub"), x.optString("user"), x.optString("pass"),
-                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"))
+                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"), x.optString("country"), x.optInt("resetDay"))
         }, PanelApi.strings(root.optJSONArray("deleted")).toSet(), if (root.has("routing")) root.optString("routing") else RoutingPresets.RUSSIA)
     }
 }
@@ -60,13 +95,14 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
             .filterKeys { it !in deleted }.map { (email, found) ->
                 // The newest edit wins, wherever it was made: in this app or in one of the panels.
                 val c = found.maxBy { it.second.updatedAt }.second
-                User(email, c.uuid, c.subId, c.expiry, c.enable, c.group, found.sumOf { it.second.used }, found.mapTo(HashSet()) { it.first })
+                User(email, c.uuid, c.subId, c.expiry, c.enable, c.group, found.sumOf { it.second.used }, found.mapTo(HashSet()) { it.first },
+                    Access.decode(c.comment), c.resetDay, found.associate { it.first to it.second.used })
             }.sortedBy { it.email.lowercase() }
 
-    fun newUser(email: String, expiry: Long, group: String): User {
+    fun newUser(email: String, expiry: Long, group: String, access: Access = Access(), resetDay: Int = 0): User {
         requireName(email)
         val sub = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-        return User(email, UUID.randomUUID().toString(), sub, expiry, true, group.trim())
+        return User(email, UUID.randomUUID().toString(), sub, expiry, true, group.trim(), access = access, resetDay = resetDay)
     }
 
     /** Copies [users] to every server, repairs differences and rebuilds the shared subscriptions. */
@@ -79,14 +115,20 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
             val panel = api(server)
             deleted.filter { it in existing }.forEach { email -> attempt(server, email, problems) { panel.delete(email); existing.remove(email); changed++ } }
             users.filter { it.email !in deleted }.forEach { u ->
-                val want = PanelClient(u.email, u.uuid, u.subId, u.expiry, u.enable, u.group, 0, 0); val have = existing[u.email]
-                if (have == null) { if (!skip(u, server)) attempt(server, u.email, problems) { panel.create(want); existing[u.email] = want; changed++ } }
-                else if (have.expiry != u.expiry || have.enable != u.enable || have.group != u.group)
+                val want = PanelClient(u.email, u.uuid, u.subId, u.expiry, u.enable, u.group, 0, 0, u.access.encode(), u.resetDay); val have = existing[u.email]
+                if (!u.access.allows(server)) {
+                    // The person may not use this server any more.
+                    if (have != null) attempt(server, u.email, problems) { panel.delete(u.email); existing.remove(u.email); changed++ }
+                } else if (have == null) { if (!skip(u, server)) attempt(server, u.email, problems) { panel.create(want); existing[u.email] = want; changed++ } }
+                else if (have.expiry != u.expiry || have.enable != u.enable || have.group != u.group || have.comment != want.comment || have.resetDay != u.resetDay)
                     attempt(server, u.email, problems) { panel.update(want); existing[u.email] = want; changed++ }
             }
             val hasWdtt = runCatching { panel.status().wdttRunning }.getOrDefault(false)
             if (hasWdtt) {
-                users.filter { it.email in existing }.forEach { u -> attempt(server, "WDTT, ${u.email}", problems) { wdtt[server to u.email] = panel.wdttCreate(u.email) } }
+                users.filter { it.email in existing }.forEach { u ->
+                    if (u.access.protocols.wdtt) attempt(server, "WDTT, ${u.email}", problems) { wdtt[server to u.email] = panel.wdttCreate(u.email) }
+                    else runCatching { panel.wdttDelete(u.email) }
+                }
                 attempt(server, "WDTT", problems) { panel.wdttSync() }
             }
         }
@@ -94,17 +136,20 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
         for (u in users) {
             val own = LinkedHashMap<Server, List<String>>()
             for ((server, existing) in known) if (u.email in existing) attempt(server, u.email, problems) {
-                own[server] = api(server).ownLinks(u.email) + listOfNotNull(wdtt[server to u.email])
+                own[server] = (if (u.access.protocols.vless) api(server).ownLinks(u.email) else emptyList()) + listOfNotNull(wdtt[server to u.email])
             }
             for ((server, existing) in known) if (u.email in existing) attempt(server, "подписка ${u.email}", problems) {
                 val panel = api(server); val current = panel.externalLinks(u.email)
                 // A server that is down now must not disappear from the others' subscriptions.
                 val silent = fleetHosts - own.keys.mapTo(HashSet()) { it.domain }
                 val keep = current.filter { linkHost(it.value) !in fleetHosts || linkHost(it.value) in silent }.map { it.raw }
-                val fresh = own.filterKeys { it != server }.flatMap { (other, links) -> links.map { link -> row(link, if (link.startsWith("wdtt:")) "WDTT ${other.name}" else other.name) } } +
-                    listOfNotNull(wdtt[server to u.email]?.let { row(it, "WDTT ${server.name}") })
+                val fresh = own.filterKeys { it != server }.flatMap { (other, links) -> links.map { link -> row(link, if (link.startsWith("wdtt:")) Countries.wdttLabel(other) else Countries.label(other)) } } +
+                    listOfNotNull(wdtt[server to u.email]?.let { row(it, Countries.wdttLabel(server)) })
+                val names = current.associate { it.value to it.remark }
                 val next = keep + fresh
-                if (next.map { it.optString("value") }.toSet() != current.map { it.value }.toSet()) { panel.setExternalLinks(u.email, next); changed++ }
+                // A renamed server or a new flag changes only the names, which must reach the clients too.
+                val renamed = fresh.any { names[it.optString("value")] != null && names[it.optString("value")] != it.optString("remark") }
+                if (renamed || next.map { it.optString("value") }.toSet() != current.map { it.value }.toSet()) { panel.setExternalLinks(u.email, next); changed++ }
             }
         }
         val bases = servers.filter { it.subBase.isNotBlank() }

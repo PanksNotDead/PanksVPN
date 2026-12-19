@@ -22,6 +22,7 @@ func NewWdttController(api *gin.RouterGroup) *WdttController {
 	m := api.Group("/mirrors")
 	m.GET("/list", a.mirrors)
 	m.POST("/set", a.setMirrors)
+	api.POST("/panks/inbounds", a.panksInbounds)
 	return a
 }
 
@@ -73,4 +74,17 @@ func (a *WdttController) setMirrors(c *gin.Context) {
 		return
 	}
 	jsonObj(c, "", a.mirrorService.Set(body.Mirrors))
+}
+
+func (a *WdttController) panksInbounds(c *gin.Context) {
+	var body struct {
+		Remark   string `json:"remark" binding:"required"`
+		ResetDay int    `json:"resetDay"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	n, err := service.PanksInbounds(body.Remark, body.ResetDay)
+	jsonObj(c, n, err)
 }

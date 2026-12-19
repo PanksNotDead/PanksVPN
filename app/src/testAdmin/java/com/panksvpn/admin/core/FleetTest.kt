@@ -15,7 +15,7 @@ import java.util.Base64
 /** A small stand-in for a panel with the same routes and answers. */
 private class FakePanel(val domain: String, val wdtt: Boolean = true) : PanelHttp {
     val clients = LinkedHashMap<String, JSONObject>(); val links = HashMap<String, JSONArray>()
-    var mirrors = JSONArray(); var down = false; var clock = 1L
+    var mirrors = JSONArray(); var down = false; var clock = 1L; val wdttDeleted = mutableListOf<String>()
     override fun call(method: String, path: String, body: String?): String {
         if (down) throw java.io.IOException("down")
         val p = URLDecoder.decode(path.removePrefix("/panel/api"), "UTF-8"); val b = body?.let(::JSONObject)
@@ -26,6 +26,7 @@ private class FakePanel(val domain: String, val wdtt: Boolean = true) : PanelHtt
             p == "/wdtt/status" -> JSONObject().put("installed", wdtt).put("running", wdtt)
             p == "/wdtt/create" -> "wdtt://connect?v=1&host=$domain&dtls=56000&wg=56001&local=9000&password=${b!!.getString("email")}&hashes="
             p == "/wdtt/sync" -> ""
+            p == "/wdtt/del" -> { wdttDeleted += b!!.getString("email"); null }
             p == "/inbounds/list" -> JSONArray().put(JSONObject().put("id", 1).put("protocol", "vless").put("enable", true).put("streamSettings", "{\"network\":\"tcp\",\"security\":\"reality\"}"))
             p == "/clients/add" -> { val c = b!!.getJSONObject("client"); clients[c.getString("email")] = c.put("uuid", c.getString("id")).put("updatedAt", clock); null }
             p.startsWith("/clients/update/") -> { val c = clients.getValue(p.substringAfterLast('/')); b!!.keys().forEach { c.put(it, b.get(it)) }; c.put("updatedAt", clock); null }
@@ -136,5 +137,44 @@ class FleetTest {
         assertTrue(runCatching { RoutingPresets.normalize("{\"Name\":\"x\"}") }.isFailure)
         assertTrue(runCatching { RoutingPresets.normalize("{\"DirectSites\":\"ru\"}") }.isFailure)
         assertEquals("{\"DirectSites\":[\"domain:ru\"]}", RoutingPresets.normalize(" {\"DirectSites\": [\"domain:ru\"]} "))
+    }
+
+    @Test fun accessIsKeptInTheComment() {
+        val x = Access(Protocols.WDTT, setOf("b.com", "a.com"))
+        assertEquals("panks:p=wdtt;s=a.com,b.com", x.encode()); assertEquals(x, Access.decode(x.encode()))
+        assertEquals("", Access().encode()); assertEquals(Access(), Access.decode("любой комментарий"))
+        assertEquals(Access(Protocols.VLESS), Access.decode("заметка panks:p=vless"))
+    }
+
+    @Test fun protocolsServersAndResetDay() {
+        val onlyWdtt = fleet().newUser("w", 0, "", Access(Protocols.WDTT))
+        val onlyVless = fleet().newUser("v", 0, "", Access(Protocols.VLESS), resetDay = 24)
+        val twoServers = fleet().newUser("t", 0, "", Access(domains = setOf("a.com", "b.com")))
+        assertEquals(emptyList<String>(), fleet().sync(listOf(onlyWdtt, onlyVless, twoServers)).problems)
+        assertEquals("only WDTT rows", setOf("a.com" to "wdtt", "b.com" to "wdtt"), a.hosts("w"))
+        assertEquals("panks:p=wdtt", a.clients.getValue("w").getString("comment"))
+        assertEquals("no WDTT for a VLESS-only person", setOf("b.com" to "vless", "c.com" to "vless"), a.hosts("v"))
+        assertTrue("v" in a.wdttDeleted)
+        assertEquals("monthly", a.clients.getValue("v").getString("trafficReset")); assertEquals(24, a.clients.getValue("v").getInt("trafficResetDay"))
+        assertFalse("t" in c.clients); assertFalse(a.hosts("t").any { it.first == "c.com" })
+        val back = fleet().users(load()).associateBy { it.email }
+        assertEquals(onlyWdtt.access, back.getValue("w").access); assertEquals(24, back.getValue("v").resetDay); assertEquals(twoServers.access, back.getValue("t").access)
+        assertEquals(0, fleet().sync(back.values.toList()).changed)
+        // Taking a server away removes the person there.
+        fleet().sync(back.values.map { if (it.email == "t") it.copy(access = Access(domains = setOf("a.com"))) else it })
+        assertFalse("t" in b.clients); assertTrue("t" in a.clients)
+    }
+
+    @Test fun namesShowFlagAndCountryOnly() {
+        val named = servers.mapIndexed { i, s -> if (i == 1) s.copy(name = "Финляндия", country = "FI") else s }
+        fleet(named).sync(listOf(fleet().newUser("ann", 0, "")))
+        val remarks = PanelApi.objects(a.links["ann"]).map { it.getString("remark") }.toSet()
+        assertTrue(remarks.toString(), "🇫🇮 Финляндия" in remarks && "🇫🇮 Финляндия (БС)" in remarks && "S0 (БС)" in remarks)
+        assertTrue(remarks.none { "ann" in it })
+        // Renaming reaches the subscriptions that already list the server.
+        val renamed = named.map { if (it.id == "1") it.copy(name = "Хельсинки") else it }
+        fleet(renamed).sync(fleet(renamed).users(load(renamed)))
+        assertTrue(PanelApi.objects(a.links["ann"]).any { it.getString("remark") == "🇫🇮 Хельсинки" })
+        assertEquals("", Countries.flag("x")); assertEquals("🇳🇱", Countries.flag("nl"))
     }
 }

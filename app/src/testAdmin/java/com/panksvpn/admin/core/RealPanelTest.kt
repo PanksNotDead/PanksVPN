@@ -38,21 +38,21 @@ class RealPanelTest {
     @Test fun wholeLife() {
         val encoded = System.getenv("PANKS_RESULT"); assumeTrue(!encoded.isNullOrBlank())
         val result = JSONObject(String(Base64.getDecoder().decode(encoded)))
-        val server = Server("1", "Тест", result.getString("panelUrl"), result.getString("token"), "https://vpn.panks.test:2096/subtest/")
+        val server = Server("1", "Тест", result.getString("panelUrl"), result.getString("token"), "https://vpn.panks.test:2096/subtest/", country = "FI")
         val api = PanelApi { method, path, body ->
             val c = open(server.panelUrl + path); c.requestMethod = method; c.setRequestProperty("Authorization", "Bearer ${server.token}")
             if (method == "POST") { c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write((body ?: "{}").toByteArray()) } }
             if (c.responseCode != HttpURLConnection.HTTP_OK) throw PanelException("HTTP ${c.responseCode} $path")
             c.inputStream.use { it.readBytes().decodeToString() }
         }
-        api.configure(server.domain, server.name, result.getString("cert"), 2096, "/subtest/", "0123abcd", RoutingPresets.RUSSIA)
+        api.configure(server.domain, Countries.label(server), result.getString("cert"), 2096, "/subtest/", "0123abcd", RoutingPresets.RUSSIA)
         eventually("panel restarts") { Thread.sleep(2_000); assertTrue(api.status().xrayRunning) }
         assertTrue("WDTT is visible to the panel", api.status().wdttRunning)
         assertEquals(listOf(true), api.vlessInbounds().map { it.second })
 
         val fleet = Fleet(listOf(server)) { api }
         val soon = System.currentTimeMillis() + 5 * 86_400_000L
-        val people = listOf(fleet.newUser("Иван", 0, "семья"), fleet.newUser("bob_1", soon, "друзья"))
+        val people = listOf(fleet.newUser("Иван", 0, "семья", resetDay = 24), fleet.newUser("bob_1", soon, "друзья"))
         assertEquals(emptyList<String>(), fleet.sync(people).problems)
         val seen = fleet.users(mapOf(server to api.clients()))
         assertEquals(setOf("Иван", "bob_1"), seen.mapTo(HashSet()) { it.email })
@@ -71,6 +71,10 @@ class RealPanelTest {
         val vless = sub.lines().first { it.startsWith("vless://") }; val wdtt = sub.lines().first { it.startsWith("wdtt://") }
         assertEquals("vpn.panks.test", Fleet.linkHost(vless)); assertTrue("flow=xtls-rprx-vision" in vless)
         assertEquals("vpn.panks.test", Fleet.linkHost(wdtt)); assertFalse("a fragment would break the link", '#' in wdtt)
+        assertEquals("the connection name is the server, not the person", "🇫🇮 Тест", java.net.URLDecoder.decode(vless.substringAfter('#'), "UTF-8"))
+        assertEquals("🇫🇮 Тест (БС)", java.net.URLDecoder.decode(wdtt.substringAfter("name=").substringBefore('&'), "UTF-8"))
+        assertEquals(24, api.clients().first { it.email == "Иван" }.resetDay)
+        assertFalse("the naming template is already set", api.setNaming(Countries.label(server), 24))
         File(System.getenv("PANKS_LINK_FILE")).writeText(vless)
         assertFalse("the same rules do not restart the panel", api.setRouting(RoutingPresets.RUSSIA))
 

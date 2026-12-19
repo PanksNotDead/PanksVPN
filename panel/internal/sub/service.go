@@ -612,7 +612,7 @@ func (s *SubService) getSubs(subId string) ([]string, []string, int64, xray.Clie
 			if client.Enable {
 				hasEnabledClient = true
 			}
-			if hostsClosed || s.rendered.spent() {
+			if hostsClosed || s.rendered.spent() || panksWdttOnly(client) {
 				seenEmails[client.Email] = struct{}{}
 				continue
 			}
@@ -3690,4 +3690,10 @@ func (s *SubService) socketFront(key socketFrontKey) *model.Inbound {
 		}
 	}
 	return s.socketFronts[key]
+}
+
+// panksWdttOnly marks a client of the PanksVPN admin app who gets only WDTT: the
+// VLESS client still exists to carry the subscription, but its links are not shown.
+func panksWdttOnly(client model.Client) bool {
+	return strings.Contains(client.Comment, "panks:p=wdtt")
 }

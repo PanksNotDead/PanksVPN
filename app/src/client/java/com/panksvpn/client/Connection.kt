@@ -32,6 +32,7 @@ enum class Phase { OFF, CONNECTING, ON, UNSTABLE }
 data class ConnectionUi(
     val phase: Phase = Phase.OFF, val nodeId: String = "", val detail: String = "",
     val delay: Long = -1, val up: Long = 0, val down: Long = 0, val error: String = "",
+    val rules: String = "",
 )
 
 class NeedsVkSetup(message: String) : Exception(message)
@@ -70,9 +71,8 @@ object Connection {
             error = if (phase == Phase.OFF) issue?.let { "${it.title}. ${it.action}" }.orEmpty() else "")
     }
 
-    private val wdtt: Flow<ConnectionUi> = combine(wdttBase, TunnelManager.handshakeRttMs) { w, rtt ->
-        if (w.phase == Phase.ON && rtt != null) w.copy(delay = rtt) else w
-    }
+    /** WDTT's delay is shown only when the person presses the ping button. */
+    private val wdtt: Flow<ConnectionUi> = wdttBase
 
     val ui: Flow<ConnectionUi> = combine(wdtt, xray, wdttNode) { w, x, node ->
         when {
@@ -82,7 +82,7 @@ object Connection {
                 XrayVpnService.CONNECTED -> Phase.ON
                 XrayVpnService.UNSTABLE -> Phase.UNSTABLE
                 else -> Phase.CONNECTING
-            }, x.nodeId, x.name, x.delay, x.up, x.down)
+            }, x.nodeId, x.name, x.delay, x.up, x.down, rules = x.rules)
         }
     }
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -102,14 +103,32 @@ class ClientRepository private constructor(private val context: Context) {
     private fun unwrap(value: String): String =
         if (value.startsWith("panksvpn://", true)) android.net.Uri.parse(value).getQueryParameter("url").orEmpty() else value
 
-    suspend fun refresh(id: String? = null, onlyStale: Boolean = false) {
+    /** Returns the refreshed subscriptions, so the screen can say how it went. */
+    suspend fun refresh(id: String? = null, onlyStale: Boolean = false): List<Subscription> {
         load()
         val now = System.currentTimeMillis()
-        val targets = current.value.subscriptions.filter { (id == null || it.id == id) && (!onlyStale || it.isStale(now)) }
-        if (targets.isEmpty()) { afterRefresh(); return }
+        val before = current.value
+        val targets = before.subscriptions.filter { (id == null || it.id == id) && (!onlyStale || it.isStale(now)) }
+        if (targets.isEmpty()) { afterRefresh(); return emptyList() }
         val results = coroutineScope { targets.map { async(Dispatchers.IO) { updater.update(it) } }.awaitAll() }.associateBy { it.id }
         edit { s -> s.copy(subscriptions = s.subscriptions.map { results[it.id] ?: it }) }
         afterRefresh()
+        applyNewRules(before)
+        return results.values.toList()
+    }
+
+    /** New rules from the server take effect at once: a running Xray connection is restarted with them. */
+    private suspend fun applyNewRules(before: ClientState) {
+        val after = current.value
+        val ui = Connection.ui.first()
+        if (ui.phase == Phase.OFF) return
+        val node = after.allNodes.firstOrNull { it.id == ui.nodeId } ?: return
+        if (node.kind != NodeKind.XRAY || before.routingFor(node) == after.routingFor(node)) return
+        runCatching { Connection.connect(context, node, after) }
+    }
+
+    suspend fun setHours(subscriptionId: String, hours: Int) = edit { s ->
+        s.copy(subscriptions = s.subscriptions.map { if (it.id == subscriptionId) it.copy(updateHours = hours.coerceIn(1, 168), hoursByUser = true) else it })
     }
 
     /** Geo lists for the servers' routing rules and the expiry reminders follow every refresh. */
@@ -158,6 +177,7 @@ class ClientRepository private constructor(private val context: Context) {
         private const val MAX_BODY = 4L * 1024 * 1024
         @Volatile private var instance: ClientRepository? = null
         fun get(context: Context): ClientRepository = instance ?: synchronized(this) {
+            SubscriptionParser.allowEmulatorHttp = BuildConfig.DEBUG
             instance ?: ClientRepository(context.applicationContext).also { instance = it }
         }
     }
@@ -177,9 +197,11 @@ class RefreshJobService : JobService() {
     companion object {
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(JobScheduler::class.java)
-            if (scheduler.getPendingJob(77) != null) return
-            scheduler.schedule(JobInfo.Builder(77, ComponentName(context, RefreshJobService::class.java))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(6 * 3_600_000L).setPersisted(true).build())
+            // Every hour each subscription is checked against its own interval (the one the server suggests or the person chose).
+            scheduler.cancel(77)
+            if (scheduler.getPendingJob(78) != null) return
+            scheduler.schedule(JobInfo.Builder(78, ComponentName(context, RefreshJobService::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(3_600_000L).setPersisted(true).build())
         }
     }
 }

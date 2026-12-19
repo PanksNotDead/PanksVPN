@@ -37,7 +37,14 @@ data class Subscription(
     val error: String = "",
     /** Routing profile from the servers (Happ JSON), empty when they send none. */
     val routing: String = "",
+    /** Message of the subscription owner (the `announce` header). */
+    val announce: String = "",
+    /** The person chose the refresh interval; the server's suggestion no longer applies. */
+    val hoursByUser: Boolean = false,
 ) {
+    /** The subscription id as the panel knows it: the last part of the address, as Happ shows it. */
+    val clientId: String get() = (lastGoodUrl.ifBlank { urls.firstOrNull().orEmpty() }).substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
+
     val routingProfile: RoutingProfile? get() = routing.takeIf { it.isNotBlank() }?.let { runCatching { RoutingProfile.parseJson(it) }.getOrNull() }
 
     fun isStale(now: Long): Boolean = now - updatedAt >= updateHours * 3_600_000L || now < updatedAt
@@ -114,7 +121,8 @@ object StateCodec {
                 out.put(JSONObject().put("id", s.id).put("title", s.title).put("urls", JSONArray(s.urls))
                     .put("nodes", nodes(s.nodes)).put("good", s.lastGoodUrl).put("updated", s.updatedAt)
                     .put("hours", s.updateHours).put("used", s.used).put("total", s.total)
-                    .put("expires", s.expiresAt).put("error", s.error).put("routing", s.routing))
+                    .put("expires", s.expiresAt).put("error", s.error).put("routing", s.routing)
+                    .put("announce", s.announce).put("hoursByUser", s.hoursByUser))
             }
         }).toString()
 
@@ -130,6 +138,7 @@ object StateCodec {
                     updatedAt = s.optLong("updated"), updateHours = s.optInt("hours", 12).coerceIn(1, 168),
                     used = s.optLong("used"), total = s.optLong("total"), expiresAt = s.optLong("expires"),
                     error = s.optString("error"), routing = s.optString("routing"),
+                    announce = s.optString("announce"), hoursByUser = s.optBoolean("hoursByUser"),
                 )
             },
             manual = readNodes(root.optJSONArray("manual")),

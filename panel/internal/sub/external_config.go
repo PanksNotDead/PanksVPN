@@ -157,9 +157,12 @@ func prefixedLinkName(displayName, prefix, fallback string) string {
 // JSON `ps`; every other scheme carries it in the URL #fragment.
 func applyRemarkToLink(rawLink, remark string) string {
 	rawLink = strings.TrimSpace(rawLink)
-	// A WDTT link carries its name in the query and allows no fragment.
-	if remark == "" || strings.HasPrefix(rawLink, "wdtt://") {
+	if remark == "" {
 		return rawLink
+	}
+	// A WDTT link carries its name in the query and allows no fragment.
+	if strings.HasPrefix(rawLink, "wdtt://") {
+		return wdttWithName(rawLink, remark)
 	}
 	if strings.HasPrefix(rawLink, "vmess://") {
 		return applyVmessRemark(rawLink, remark)
@@ -223,4 +226,21 @@ func parseExternalLink(rawLink string) map[string]any {
 		return nil
 	}
 	return map[string]any(res.Outbound)
+}
+
+// wdttWithName replaces the name parameter of a WDTT link and keeps every other byte.
+func wdttWithName(rawLink, name string) string {
+	head, query, ok := strings.Cut(rawLink, "?")
+	if !ok {
+		return rawLink
+	}
+	parts := strings.Split(query, "&")
+	kept := parts[:0]
+	for _, p := range parts {
+		if !strings.HasPrefix(p, "name=") {
+			kept = append(kept, p)
+		}
+	}
+	kept = append(kept, "name="+url.QueryEscape(name))
+	return head + "?" + strings.Join(kept, "&")
 }

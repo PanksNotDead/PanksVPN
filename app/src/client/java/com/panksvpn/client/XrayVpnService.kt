@@ -50,6 +50,7 @@ class XrayVpnService : VpnService() {
     @Volatile private var lastStartId = 0
     @Volatile private var routing = AppRouting()
     @Volatile private var rules: RoutingRules.Result? = null
+    @Volatile private var rulesNote = ""
 
     private val query = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = publish(last)
@@ -168,11 +169,13 @@ class XrayVpnService : VpnService() {
         val custom = rules
         try {
             controller.startLoop(XrayConfig.build(link, custom), tun!!.fd)
+            rulesNote = if (custom == null) "" else "Применены правила сервера: ${custom.rules.length()}"
         } catch (e: Exception) {
             if (custom == null) throw e
             // Broken rules must not take the connection down: connect without them.
-            Log.w(TAG, "Core rejected the routing rules, connecting without them: ${e.message?.take(200)}")
+            Log.w(TAG, "Core rejected the routing rules, connecting without them: ${e.message?.take(300)}")
             rules = null
+            rulesNote = "Ядро не приняло правила сервера, подключено без них: ${e.message?.take(160)}"
             controller.startLoop(XrayConfig.build(link), tun!!.fd)
         }
     }
@@ -209,7 +212,8 @@ class XrayVpnService : VpnService() {
         last = status
         sendBroadcast(Intent(packageName + STATUS).setPackage(packageName).putExtra("state", status.state)
             .putExtra("node", status.nodeId).putExtra("name", status.name).putExtra("delay", status.delay)
-            .putExtra("up", status.up).putExtra("down", status.down).putExtra("message", status.message))
+            .putExtra("up", status.up).putExtra("down", status.down).putExtra("message", status.message)
+            .putExtra("rules", if (status.state == DISCONNECTED) "" else rulesNote))
     }
 
     private fun openApp() = PendingIntent.getActivity(this, 1, Intent(this, ClientActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -229,6 +233,8 @@ class XrayVpnService : VpnService() {
     data class Status(
         val state: String = DISCONNECTED, val nodeId: String = "", val name: String = "",
         val delay: Long = -1, val up: Long = 0, val down: Long = 0, val message: String = "",
+        /** What became of the server's routing rules, for the settings screen. */
+        val rules: String = "",
     )
 
     companion object {
@@ -260,6 +266,6 @@ class XrayVpnService : VpnService() {
 
         fun read(intent: Intent) = Status(intent.getStringExtra("state") ?: DISCONNECTED, intent.getStringExtra("node").orEmpty(),
             intent.getStringExtra("name").orEmpty(), intent.getLongExtra("delay", -1), intent.getLongExtra("up", 0),
-            intent.getLongExtra("down", 0), intent.getStringExtra("message").orEmpty())
+            intent.getLongExtra("down", 0), intent.getStringExtra("message").orEmpty(), intent.getStringExtra("rules").orEmpty())
     }
 }
