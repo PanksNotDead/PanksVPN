@@ -515,7 +515,14 @@ private fun UsersPage(
                 groups.forEach { g -> FilterChip(group == g, { group = g }, { Text("$g · ${users.count { it.group == g }}") }) }
             }
         }
-        group?.let { g -> item { Button({ extending = true }, Modifier.fillMaxWidth(), enabled = idle) { Text("Продлить группу «$g» на месяц") } } }
+        group?.let { g -> item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ extending = true }, Modifier.fillMaxWidth(), enabled = idle) { Text("Продлить группу «$g» на месяц") }
+                OutlinedButton({ copy(context, Fleet.groupText(users.filter { it.group == g }, servers), false) }, Modifier.fillMaxWidth().testTag("copy-group")) {
+                    Text("Скопировать подписки группы «$g»")
+                }
+            }
+        } }
         items(shown, key = { it.email }) { u ->
             Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { open = u.email }, color = MaterialTheme.colorScheme.surface) {
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {

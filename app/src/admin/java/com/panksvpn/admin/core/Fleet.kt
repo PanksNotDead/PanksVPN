@@ -182,6 +182,10 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
         fun shareText(user: User, servers: List<Server>): String =
             servers.filter { it.subBase.isNotBlank() && (user.servers.isEmpty() || it.id in user.servers) }.joinToString("\n") { it.subBase + user.subId }
 
+        /** Everyone in a group with their subscription links, ready to paste into a chat. */
+        fun groupText(users: List<User>, servers: List<Server>): String =
+            users.sortedBy { it.email.lowercase() }.joinToString("\n\n") { it.email + ":\n" + shareText(it, servers) }
+
         fun linkHost(link: String): String = runCatching {
             when {
                 link.startsWith("wdtt://") -> link.substringAfter('?').split('&').first { it.startsWith("host=") }.drop(5).let { URLDecoder.decode(it, "UTF-8") }

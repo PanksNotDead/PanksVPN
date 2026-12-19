@@ -177,4 +177,10 @@ class FleetTest {
         assertTrue(PanelApi.objects(a.links["ann"]).any { it.getString("remark") == "🇫🇮 Хельсинки" })
         assertEquals("", Countries.flag("x")); assertEquals("🇳🇱", Countries.flag("nl"))
     }
+
+    @Test fun groupLinksForAChat() {
+        val users = listOf(User("Боб", "u2", "s2", 0, true, "g", servers = setOf("0")), User("ann", "u1", "s1", 0, true, "g", servers = setOf("0", "1")))
+        val text = Fleet.groupText(users, servers)
+        assertTrue(text, text.startsWith("ann:\n" + servers[0].subBase + "s1\n" + servers[1].subBase + "s1\n\nБоб:\n" + servers[0].subBase + "s2"))
+    }
 }
