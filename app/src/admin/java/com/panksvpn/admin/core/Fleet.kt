@@ -22,8 +22,10 @@ data class Server(
     val resetDay: Int = 0,
     /** Until when the server itself is paid at the hosting company, 0 when unknown. */
     val paidUntil: Long = 0,
-    /** This server's address in the tunnel to the Russian exit; empty when Russian sites leave from here. */
-    val ruIp: String = "",
+    /** The Russian exit this server sends Russian sites from WDTT to; empty when they leave from here. */
+    val ruExit: String = "",
+    /** A server in Russia that only carries Russian sites for the other servers: no users, not in subscriptions. */
+    val exit: Boolean = false,
 ) {
     val domain: String get() = runCatching { URI(panelUrl).host }.getOrNull().orEmpty().lowercase()
     override fun toString() = "Server($name)"
@@ -75,40 +77,24 @@ data class User(
 
 const val GIB = 1024L * 1024 * 1024
 
-/**
- * A server in Russia without a panel: Russian sites opened through WDTT leave from it, so they see a Russian address.
- * [publicKey] and [port] are its WireGuard endpoint.
- */
-data class RuExit(val host: String, val sshPort: Int = 22, val sshUser: String = "root", val hostKey: String = "", val publicKey: String = "", val port: Int = 0) {
-    val ready get() = publicKey.isNotEmpty() && port > 0
-}
-
-data class AdminState(
-    val servers: List<Server> = emptyList(), val deleted: Set<String> = emptySet(), val routing: String = RoutingPresets.RUSSIA,
-    val exit: RuExit? = null,
-) {
-    /** The next free address in the tunnel to the Russian exit: .1 is the exit itself. */
-    fun nextRuIp(): String {
-        val used = servers.mapNotNull { it.ruIp.substringAfterLast('.', "").toIntOrNull() }.toSet()
-        return "10.77.77." + (2..254).first { it !in used }
-    }
+data class AdminState(val servers: List<Server> = emptyList(), val deleted: Set<String> = emptySet(), val routing: String = RoutingPresets.RUSSIA) {
+    /** Servers people connect to; Russian exits are not among them. */
+    val vpn: List<Server> get() = servers.filterNot { it.exit }
+    val exits: List<Server> get() = servers.filter { it.exit }
 }
 
 object AdminCodec {
     fun encode(s: AdminState): String = JSONObject().put("v", 1).put("deleted", JSONArray(s.deleted.sorted())).put("routing", s.routing)
         .put("servers", JSONArray(s.servers.map { x ->
             JSONObject().put("id", x.id).put("name", x.name).put("url", x.panelUrl).put("token", x.token).put("sub", x.subBase)
-                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert).put("country", x.country).put("resetDay", x.resetDay).put("paidUntil", x.paidUntil).put("ruIp", x.ruIp)
-        })).also { root ->
-            s.exit?.let { e -> root.put("exit", JSONObject().put("host", e.host).put("sshPort", e.sshPort).put("sshUser", e.sshUser).put("key", e.hostKey).put("publicKey", e.publicKey).put("port", e.port)) }
-        }.toString()
+                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert).put("country", x.country).put("resetDay", x.resetDay).put("paidUntil", x.paidUntil).put("ruExit", x.ruExit).put("exit", x.exit)
+        })).toString()
 
     fun decode(text: String): AdminState = JSONObject(text).let { root ->
         AdminState(PanelApi.objects(root.optJSONArray("servers")).map { x ->
             Server(x.getString("id"), x.optString("name"), x.getString("url"), x.getString("token"), x.optString("sub"), x.optString("user"), x.optString("pass"),
-                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"), x.optString("country"), x.optInt("resetDay"), x.optLong("paidUntil"), x.optString("ruIp"))
-        }, PanelApi.strings(root.optJSONArray("deleted")).toSet(), if (root.has("routing")) root.optString("routing") else RoutingPresets.RUSSIA,
-            root.optJSONObject("exit")?.let { e -> RuExit(e.getString("host"), e.optInt("sshPort", 22), e.optString("sshUser", "root"), e.optString("key"), e.optString("publicKey"), e.optInt("port")) })
+                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"), x.optString("country"), x.optInt("resetDay"), x.optLong("paidUntil"), x.optString("ruExit"), x.optBoolean("exit"))
+        }, PanelApi.strings(root.optJSONArray("deleted")).toSet(), if (root.has("routing")) root.optString("routing") else RoutingPresets.RUSSIA)
     }
 }
 

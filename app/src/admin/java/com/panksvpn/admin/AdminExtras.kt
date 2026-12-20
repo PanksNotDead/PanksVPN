@@ -38,7 +38,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.panksvpn.admin.core.Backup
 import com.panksvpn.admin.core.Countries
-import com.panksvpn.admin.core.RuExit
 import com.panksvpn.admin.core.Server
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -71,59 +70,33 @@ internal fun TrafficChart(series: List<Pair<LocalDate, Long>>, modifier: Modifie
     }
 }
 
-/** The server in Russia for Russian sites over WDTT. */
+/** Shown until there is a Russian exit: how to get one. */
 @Composable
-internal fun ExitCard(exit: RuExit?, linked: Int, idle: Boolean, onInstall: () -> Unit, onForget: () -> Unit) {
-    var forget by remember { mutableStateOf(false) }
+internal fun ExitCard() {
     Card(Modifier.testTag("ru-exit")) {
         Text("РФ-выход для WDTT", style = MaterialTheme.typography.titleMedium)
-        if (exit == null || !exit.ready) {
-            Hint("Отдельный сервер в России. Российские сайты, открытые через WDTT, выйдут с него и увидят российский адрес; остальное по-прежнему идёт за границу. Нужен чистый сервер Debian или Ubuntu с доступом по SSH.", Modifier.padding(top = 4.dp))
-            Button(onInstall, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = idle) { Text("Установить РФ-сервер") }
-        } else {
-            Hint("${exit.host} · подключено серверов: $linked. Подключите сервер в его меню: «Русские сайты через РФ-выход».", Modifier.padding(top = 4.dp))
-            Row(Modifier.padding(top = 6.dp)) {
-                TextButton(onInstall, enabled = idle) { Text("Переустановить") }
-                TextButton({ forget = true }, enabled = idle && linked == 0) { Text("Забыть") }
-            }
-        }
+        Hint("Чтобы российские сайты через WDTT видели российский IP, поставьте сервер в России как обычный и отметьте «Это РФ-выход для WDTT» " +
+            "(или выберите «Сделать РФ-выходом» в меню уже добавленного сервера). Потом в меню остальных серверов нажмите «Русские сайты через РФ-выход».",
+            Modifier.padding(top = 4.dp))
     }
-    if (forget) AlertDialog({ forget = false }, title = { Text("Забыть РФ-сервер?") }, text = { Text("Приложение забудет его адрес и ключ. Сам сервер не изменится.") },
-        confirmButton = { Button({ forget = false; onForget() }) { Text("Забыть") } }, dismissButton = { TextButton({ forget = false }) { Text("Отмена") } })
 }
 
+/** Turning the exit on or off for one server needs only that server's password; the exit is set up through its panel. */
 @Composable
-internal fun ExitInstallDialog(exit: RuExit?, onDismiss: () -> Unit, onInstall: (host: String, port: Int, user: String, password: String) -> Unit) {
-    var host by remember { mutableStateOf(exit?.host.orEmpty()) }
-    var port by remember { mutableStateOf((exit?.sshPort ?: 22).toString()) }
-    var user by remember { mutableStateOf(exit?.sshUser ?: "root") }
+internal fun ExitLinkDialog(server: Server, exits: List<Server>, onDismiss: () -> Unit, onDone: (exitId: String, password: String) -> Unit) {
+    val link = exits.isNotEmpty()
     var password by remember { mutableStateOf("") }
-    val ok = host.trim().matches(Regex("[A-Za-z0-9.:-]{3,253}")) && port.toIntOrNull() in 1..65535 && user.isNotBlank() && password.isNotEmpty()
-    AlertDialog(onDismiss, title = { Text("РФ-сервер") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Hint("Установится только WireGuard, без панели. Сервер перестанет отвечать на ping, как остальные.")
-            Field("IP-адрес", host) { host = it }
-            Field("Порт SSH", port, number = true) { port = it }
-            Field("Логин", user) { user = it }
-            Field("Пароль", password, secret = true) { password = it }
-        }
-    }, confirmButton = { Button({ onInstall(host.trim(), port.toInt(), user.trim(), password) }, enabled = ok) { Text("Установить") } },
-        dismissButton = { TextButton(onDismiss) { Text("Отмена") } })
-}
-
-/** Turning the exit on or off for one server needs both servers' passwords; nothing is stored. */
-@Composable
-internal fun ExitLinkDialog(server: Server, exit: RuExit, link: Boolean, onDismiss: () -> Unit, onDone: (password: String, exitPassword: String) -> Unit) {
-    var password by remember { mutableStateOf("") }
-    var exitPassword by remember { mutableStateOf("") }
+    var exit by remember { mutableStateOf(exits.firstOrNull()) }
     AlertDialog(onDismiss, title = { Text(if (link) "Русские сайты через РФ-выход" else "Русские сайты напрямую") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (link) "Клиенты WDTT сервера «${server.name}» будут открывать российские сайты через ${exit.host}. Остальной трафик не изменится. Если РФ-сервер упадёт, российские сайты через WDTT на это время перестанут открываться."
+            Text(if (link) "Клиенты WDTT сервера «${server.name}» будут открывать российские сайты через РФ-сервер, внутри VLESS Reality на 443. Остальной трафик не изменится. Если РФ-сервер упадёт, российские сайты через WDTT на это время перестанут открываться."
                 else "Российские сайты снова будут выходить с сервера «${server.name}».")
-            Field("Пароль ${server.sshUser}@${server.sshHost}", password, secret = true) { password = it }
-            Field("Пароль ${exit.sshUser}@${exit.host}", exitPassword, secret = true, hint = if (link) null else "Можно оставить пустым, если РФ-сервер недоступен") { exitPassword = it }
+            if (exits.size > 1) exits.forEach { e ->
+                Row(Modifier.fillMaxWidth().clickable { exit = e }, verticalAlignment = Alignment.CenterVertically) { RadioButton(exit?.id == e.id, { exit = e }); Text(Countries.label(e)) }
+            }
+            Field("Пароль ${server.sshUser}@${server.sshHost}", password, secret = true, hint = "Нужен только сейчас и не сохраняется") { password = it }
         }
-    }, confirmButton = { Button({ onDone(password, exitPassword) }, enabled = password.isNotEmpty() && (exitPassword.isNotEmpty() || !link)) { Text(if (link) "Подключить" else "Отключить") } },
+    }, confirmButton = { Button({ onDone(if (link) exit?.id.orEmpty() else "", password) }, enabled = password.isNotEmpty() && (!link || exit != null)) { Text(if (link) "Подключить" else "Отключить") } },
         dismissButton = { TextButton(onDismiss) { Text("Отмена") } })
 }
 
@@ -179,9 +152,10 @@ internal fun LockScreen(onUnlock: () -> Unit) {
     }
 }
 
-/** What a server card needs beyond its own server: the Russian exit and the other servers. */
+/** What a server card needs beyond its own server: the Russian exits and the other servers. */
 internal class ServerExtra(
-    val exit: RuExit? = null, val others: List<Server> = emptyList(),
-    val onExit: (Server, Boolean, String, String) -> Unit = { _, _, _, _ -> },
+    val exits: List<Server> = emptyList(), val others: List<Server> = emptyList(), val linked: Int = 0,
+    val onExit: (Server, String, String) -> Unit = { _, _, _ -> },
     val onReplace: (Server, Server, Boolean) -> Unit = { _, _, _ -> },
+    val onRole: (Server, Boolean) -> Unit = { _, _ -> },
 )

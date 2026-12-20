@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Липа — столярная мастерская</title>
+<meta name="description" content="Мебель из массива на заказ: столы, полки, кухни. Замер и доставка по области.">
+<style>
+  :root { --wood: #8a5a2b; --ink: #2b2118; --paper: #faf6f0; --line: #e6dccf; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--ink); background: var(--paper); }
+  header, section, footer { max-width: 960px; margin: 0 auto; padding: 0 20px; }
+  header { display: flex; justify-content: space-between; align-items: center; padding-top: 22px; padding-bottom: 22px; }
+  .logo { font-weight: 700; font-size: 22px; letter-spacing: .5px; color: var(--wood); }
+  nav a { color: var(--ink); text-decoration: none; margin-left: 18px; font-size: 15px; }
+  .hero { padding-top: 48px; padding-bottom: 56px; }
+  .hero h1 { font-size: clamp(28px, 5vw, 44px); line-height: 1.15; margin: 0 0 14px; }
+  .hero p { max-width: 560px; color: #5b4a3a; margin: 0 0 26px; }
+  .btn { display: inline-block; background: var(--wood); color: #fff; padding: 12px 22px; border-radius: 8px; text-decoration: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; padding-bottom: 56px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: #6b5a49; font-size: 15px; }
+  .price { color: var(--wood); font-weight: 600; margin-top: 10px !important; }
+  h2 { font-size: 26px; margin: 0 0 18px; }
+  ol { padding-left: 20px; margin: 0 0 56px; }
+  ol li { margin-bottom: 8px; }
+  form { display: grid; gap: 12px; max-width: 420px; padding-bottom: 56px; }
+  input, textarea { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  button { font: inherit; border: 0; cursor: pointer; }
+  #sent { display: none; color: #2f6b2f; }
+  footer { border-top: 1px solid var(--line); padding-top: 18px; padding-bottom: 28px; color: #8b7a69; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">ЛИПА</div>
+  <nav><a href="#works">Работы</a><a href="#how">Как заказать</a><a href="#contact">Контакты</a></nav>
+</header>
+
+<section class="hero">
+  <h1>Мебель из массива,<br>сделанная под ваш дом</h1>
+  <p>Небольшая столярная мастерская. Делаем столы, стеллажи, кухни и подоконники из дуба, ясеня и сосны. Сами замеряем, сами собираем.</p>
+  <a class="btn" href="#contact">Рассчитать стоимость</a>
+</section>
+
+<section id="works">
+  <h2>Что мы делаем</h2>
+  <div class="grid">
+    <div class="card"><h3>Обеденные столы</h3><p>Слэбы и щитовые столешницы, металлические и деревянные подстолья.</p><p class="price">от 38 000 ₽</p></div>
+    <div class="card"><h3>Стеллажи и полки</h3><p>Открытые и закрытые, в нишу или во всю стену.</p><p class="price">от 14 000 ₽</p></div>
+    <div class="card"><h3>Кухни</h3><p>Фасады из массива, столешницы, встраивание техники.</p><p class="price">от 160 000 ₽ за пог. м</p></div>
+    <div class="card"><h3>Подоконники и ступени</h3><p>Дуб и ясень, покрытие маслом или лаком.</p><p class="price">от 6 500 ₽</p></div>
+  </div>
+</section>
+
+<section id="how">
+  <h2>Как заказать</h2>
+  <ol>
+    <li>Присылаете размеры или фото места — считаем примерную цену в тот же день.</li>
+    <li>Приезжаем на замер, согласуем породу дерева и покрытие.</li>
+    <li>Изготовление занимает от двух до шести недель.</li>
+    <li>Доставляем и собираем. Гарантия на работу — два года.</li>
+  </ol>
+</section>
+
+<section id="contact">
+  <h2>Оставить заявку</h2>
+  <form onsubmit="event.preventDefault(); this.reset(); document.getElementById('sent').style.display = 'block';">
+    <input name="name" placeholder="Как к вам обращаться" required>
+    <input name="phone" type="tel" placeholder="Телефон" required>
+    <textarea name="text" rows="4" placeholder="Что хотите заказать"></textarea>
+    <button class="btn" type="submit">Отправить</button>
+    <p id="sent">Спасибо! Мы перезвоним в течение рабочего дня.</p>
+  </form>
+</section>
+
+<footer>© <span id="y"></span> Столярная мастерская «Липа». Работаем пн–сб с 9:00 до 19:00.</footer>
+<script>document.getElementById('y').textContent = new Date().getFullYear();</script>
+</body>
+</html>

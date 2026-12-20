@@ -259,6 +259,10 @@
             android:windowSoftInputMode="adjustResize" />
         <service android:name=".vk.VkAuthorizedProfile2Service" android:process=":vk_authorized_p2"
             android:exported="false" />
+            <service
+            android:name="com.panksvpn.ui.UpdateJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 
 </manifest>

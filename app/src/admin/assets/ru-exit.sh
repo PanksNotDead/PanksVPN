@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # The Russian exit: Russian sites opened through WDTT leave from a server in Russia, so they see a Russian address.
+# The server in Russia is an ordinary PanksVPN server (3x-ui, VLESS Reality on 443, its own site). This script runs
+# on a VPN server with WDTT: connections of WDTT clients to Russian addresses are taken by a small Xray of its own
+# (TPROXY) and sent to the exit as VLESS Reality on TCP 443, so to anyone watching they are visitors of the exit's site.
 #
-#   ROLE=exit  on the server in Russia: a WireGuard endpoint that sends what it receives to the internet.
-#     MODE=install   sets it up and prints its key and port;
-#     MODE=peer      lets one VPN server in (PEER_KEY, PEER_IP), MODE=unpeer removes it.
-#   ROLE=link  on a VPN server with WDTT: Russian addresses from WDTT clients go to the exit.
-#     MODE=link      EXIT_HOST, EXIT_PORT, EXIT_KEY, LOCAL_IP; prints this server's key;
-#     MODE=unlink    takes everything away again.
+#   ROLE=link MODE=link    EXIT_HOST, EXIT_PORT, EXIT_ID, EXIT_PBK, EXIT_SID, EXIT_SNI, EXIT_FP
+#   ROLE=link MODE=unlink  takes everything away again.
 #
 # Output protocol as in install-server.sh: "PANKS|percent|text", "PANKS_ERROR|text", "PANKS_RESULT|base64 of JSON".
 set -Eeuo pipefail
@@ -16,11 +15,9 @@ LOG=/var/log/panksvpn-install.log
 # shellcheck disable=SC1091
 . "$HERE/config.env"
 : "${ROLE:?}" "${MODE:?}"
-IFACE=panks-ru
 UNIT=panks-ru
-CONF=/etc/wireguard/$IFACE.conf
-ENVF=/etc/panksvpn/ru.env
-NET=10.77.77
+XRAY=/usr/local/x-ui/bin/xray-linux-amd64
+CFG=/etc/panksvpn/ru-xray.json
 LIST_URL=https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv4-aggregated.txt
 
 say() { echo "PANKS|$1|$2"; echo "== $2" >> "$LOG"; }
@@ -45,140 +42,33 @@ need() {
     quiet env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${missing[@]}" || die "Не удалось установить ${missing[*]}"
 }
 
-uplink() { ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}'; }
+# Why the service did not come up, for the message in the app.
+reason() { journalctl -u "$UNIT" -n 30 --no-pager -o cat 2>/dev/null | grep -vE 'Starting|Started|Failed to start|Main process exited|Failed with result|Deactivated|Stopped' | tail -n 2 | tr '\n' ' ' | cut -c1-300; }
 
-# Why the tunnel did not come up, for the message in the app.
-wg_reason() { journalctl -u "$UNIT" -n 30 --no-pager -o cat 2>/dev/null | grep -vE 'Starting|Failed to start|Main process exited|Failed with result|Deactivated' | tail -n 2 | tr '\n' ' ' | cut -c1-300; }
-
-valid_key() { [[ "$1" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$ ]]; }
-
-keys() {
-    install -d -m 700 /etc/wireguard
-    [ -s /etc/wireguard/$IFACE.key ] || wg genkey > /etc/wireguard/$IFACE.key
-    wg pubkey < /etc/wireguard/$IFACE.key
+# Version 1.6.0 tunnelled through WireGuard; nothing of it stays.
+forget_wireguard() {
+    ip link del panks-ru 2>/dev/null || true
+    rm -f /etc/wireguard/panks-ru.conf /etc/wireguard/panks-ru.key /etc/sysctl.d/98-panksvpn-ru.conf
 }
 
-# Removes the [Peer] sections with this address or key from the configuration.
-drop_peer() {
-    local tmp; tmp=$(mktemp)
-    awk -v ip="AllowedIPs = $1/32" -v key="PublicKey = $2" 'BEGIN { RS = ""; ORS = "\n\n" }
-        !(/^\[Peer\]/ && (index($0, ip) || index($0, key)))' "$CONF" > "$tmp"
-    cat "$tmp" > "$CONF"; rm -f "$tmp"
-}
-
-# The tunnel runs as its own service, not through wg-quick: Ubuntu confines wg-quick with AppArmor,
-# and its hooks may not run ipset. The configuration is plain "wg setconf" format.
-install_service() {
-    cat > /usr/local/sbin/panks-ru <<'SCRIPT'
-#!/usr/bin/env bash
-# PanksVPN: the tunnel to the Russian exit. "up" or "down".
-set -u
-. /etc/panksvpn/ru.env
-I=panks-ru; NET=10.77.77.0/24; WDTT=10.66.66.0/24; MARK=0x5052; TABLE=5052
-rules() { # -A adds, -D removes
-    local a=$1
-    if [ "$ROLE" = exit ]; then
-        iptables -w -t nat "$a" POSTROUTING -s $NET -o "$OUT" -j MASQUERADE
-        iptables -w "$a" FORWARD -i $I -j ACCEPT
-        iptables -w "$a" FORWARD -o $I -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-    else
-        iptables -w -t mangle "$a" PREROUTING -s $WDTT -m set --match-set panks_ru dst -j MARK --set-mark $MARK
-        iptables -w -t nat "$a" POSTROUTING -o $I -j MASQUERADE
-        iptables -w "$a" FORWARD -o $I -j ACCEPT
-        iptables -w -t mangle "$a" FORWARD -o $I -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
-    fi
-}
-case "${1:-}" in
-up)
-    set -e
-    ip link del $I 2>/dev/null || true
-    rules -D 2>/dev/null || true
-    ip link add $I type wireguard
-    wg setconf $I /etc/wireguard/panks-ru.conf
-    ip address add "$ADDR" dev $I
-    ip link set mtu 1420 up dev $I
-    sysctl -q -w net.ipv4.ip_forward=1
-    if [ "$ROLE" = link ]; then
-        ipset create panks_ru hash:net maxelem 131072 -exist
-        ip route replace default dev $I table $TABLE
-        ip rule del fwmark $MARK table $TABLE 2>/dev/null || true
-        ip rule add fwmark $MARK table $TABLE priority $TABLE
-    fi
-    rules -A
-    ;;
-down)
-    rules -D 2>/dev/null
-    if [ "$ROLE" = link ]; then ip rule del fwmark $MARK table $TABLE 2>/dev/null; ip route flush table $TABLE 2>/dev/null; fi
-    ip link del $I 2>/dev/null
-    exit 0
-    ;;
-*) echo "usage: panks-ru up|down" >&2; exit 2 ;;
-esac
-SCRIPT
-    chmod 755 /usr/local/sbin/panks-ru
-    cat > /etc/systemd/system/$UNIT.service <<'UNITFILE'
-[Unit]
-Description=PanksVPN: tunnel to the Russian exit
-Wants=network-online.target
-After=network-online.target panks-ru-list.service
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/local/sbin/panks-ru up
-ExecStop=/usr/local/sbin/panks-ru down
-[Install]
-WantedBy=multi-user.target
-UNITFILE
-    quiet systemctl daemon-reload
-    quiet systemctl enable $UNIT
-    quiet systemctl restart $UNIT || die "WireGuard не запустился: $(wg_reason)"
+stop_all() {
+    quiet systemctl disable --now $UNIT || true
+    /usr/local/sbin/panks-ru down 2>/dev/null || true
 }
 
 case "$ROLE:$MODE" in
-exit:install)
-    need wireguard-tools iptables
-    say 40 "Настраиваю выход"
-    pub=$(keys)
-    out=$(uplink); [ -n "$out" ] || die "Не найден выход в интернет"
-    port=${EXIT_PORT:-}
-    if [ -f "$CONF" ]; then port=$(awk -F' *= *' '/^ListenPort/ {print $2}' "$CONF"); fi
-    [ -n "$port" ] || port=$(shuf -i 40000-60000 -n 1)
-    peers=""; [ -f "$CONF" ] && peers=$(sed -n '/^\[Peer\]/,$p' "$CONF")
-    printf '[Interface]\nPrivateKey = %s\nListenPort = %s\n\n%s\n' "$(cat /etc/wireguard/$IFACE.key)" "$port" "$peers" > "$CONF"
-    chmod 600 "$CONF"
-    install -d -m 700 /etc/panksvpn
-    printf 'ROLE=exit\nADDR=%s\nOUT=%s\n' "$NET.1/24" "$out" > "$ENVF"
-    # The server does not answer ping, like the VPN servers.
-    printf 'net.ipv4.icmp_echo_ignore_all = 1\nnet.ipv4.ip_forward = 1\n' > /etc/sysctl.d/99-panksvpn.conf
-    sysctl -q -p /etc/sysctl.d/99-panksvpn.conf > /dev/null 2>&1 || true
-    if command -v ufw > /dev/null && ufw status | grep -q "Status: active"; then quiet ufw allow "$port"/udp || true; fi
-    install_service
-    say 100 "Выход готов"
-    result "{\"publicKey\":\"$pub\",\"port\":$port}"
-    ;;
-exit:peer)
-    valid_key "${PEER_KEY:-}" || die "Неверный ключ сервера"
-    [[ "${PEER_IP:-}" =~ ^10\.77\.77\.[0-9]{1,3}$ ]] || die "Неверный адрес сервера"
-    [ -f "$CONF" ] || die "Выход на этом сервере не установлен"
-    # One section per server, found by its address or key; sections are separated by blank lines.
-    drop_peer "$PEER_IP" "$PEER_KEY"
-    printf '\n[Peer]\nPublicKey = %s\nAllowedIPs = %s/32\n' "$PEER_KEY" "$PEER_IP" >> "$CONF"
-    wg syncconf $IFACE "$CONF" 2> /dev/null || quiet systemctl restart $UNIT || die "WireGuard не запустился: $(wg_reason)"
-    say 100 "Сервер подключён к выходу"
-    result "{}"
-    ;;
-exit:unpeer)
-    [ -f "$CONF" ] || { result "{}"; exit 0; }
-    drop_peer "${PEER_IP:-x}" "-"
-    wg syncconf $IFACE "$CONF" 2> /dev/null || true
-    result "{}"
-    ;;
 link:link)
-    valid_key "${EXIT_KEY:-}" || die "Неверный ключ выхода"
-    [[ "${LOCAL_IP:-}" =~ ^10\.77\.77\.[0-9]{1,3}$ ]] || die "Неверный адрес сервера"
-    [[ "${EXIT_PORT:-}" =~ ^[0-9]{2,5}$ ]] || die "Неверный порт выхода"
-    [[ "${EXIT_HOST:-}" =~ ^[A-Za-z0-9.:-]{3,253}$ ]] || die "Нет адреса выхода"
-    need wireguard-tools ipset iptables curl
+    [[ "${EXIT_HOST:-}" =~ ^[A-Za-z0-9.-]{3,253}$ ]] || die "Неверный адрес РФ-сервера"
+    [[ "${EXIT_PORT:-}" =~ ^[0-9]{2,5}$ ]] || die "Неверный порт РФ-сервера"
+    [[ "${EXIT_ID:-}" =~ ^[0-9a-fA-F-]{36}$ ]] || die "Неверный ключ клиента"
+    [[ "${EXIT_PBK:-}" =~ ^[A-Za-z0-9_-]{40,50}$ ]] || die "Неверный ключ Reality"
+    [[ "${EXIT_SID:-}" =~ ^[0-9a-fA-F]{0,16}$ ]] || die "Неверный shortId"
+    [[ "${EXIT_SNI:-}" =~ ^[A-Za-z0-9.-]{3,253}$ ]] || die "Неверное имя сайта"
+    [[ "${EXIT_FP:-chrome}" =~ ^[a-z0-9]{2,20}$ ]] || die "Неверный отпечаток"
+    [ -x "$XRAY" ] || die "На сервере нет Xray из панели 3x-ui. Обновите панель"
+    need ipset iptables curl
+    stop_all; forget_wireguard
+
     say 40 "Загружаю список российских адресов"
     cat > /usr/local/sbin/panks-ru-list <<LIST
 #!/usr/bin/env bash
@@ -216,27 +106,95 @@ RandomizedDelaySec=1h
 [Install]
 WantedBy=timers.target
 UNITFILE
-    say 70 "Подключаюсь к выходу"
-    pub=$(keys)
-    printf '[Interface]\nPrivateKey = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:%s\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n' \
-        "$(cat /etc/wireguard/$IFACE.key)" "$EXIT_KEY" "$EXIT_HOST" "$EXIT_PORT" > "$CONF"
-    chmod 600 "$CONF"
+
+    say 70 "Подключаюсь к РФ-серверу"
     install -d -m 700 /etc/panksvpn
-    printf 'ROLE=link\nADDR=%s/32\n' "$LOCAL_IP" > "$ENVF"
-    # Packets of WDTT clients come back on another path than they went; loose checking lets them through.
-    printf 'net.ipv4.conf.all.rp_filter = 2\n' > /etc/sysctl.d/98-panksvpn-ru.conf
-    sysctl -q -p /etc/sysctl.d/98-panksvpn-ru.conf > /dev/null 2>&1 || true
+    cat > "$CFG" <<JSON
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [{
+    "tag": "wdtt-ru", "listen": "127.0.0.1", "port": 12345, "protocol": "dokodemo-door",
+    "settings": { "network": "tcp,udp", "followRedirect": true },
+    "streamSettings": { "sockopt": { "tproxy": "tproxy" } }
+  }],
+  "outbounds": [{
+    "tag": "ru", "protocol": "vless",
+    "settings": { "vnext": [{ "address": "$EXIT_HOST", "port": $EXIT_PORT,
+      "users": [{ "id": "$EXIT_ID", "encryption": "none", "flow": "xtls-rprx-vision" }] }] },
+    "streamSettings": { "network": "tcp", "security": "reality",
+      "realitySettings": { "serverName": "$EXIT_SNI", "fingerprint": "${EXIT_FP:-chrome}", "publicKey": "$EXIT_PBK", "shortId": "$EXIT_SID", "spiderX": "/" } }
+  }]
+}
+JSON
+    chmod 600 "$CFG"
+    quiet "$XRAY" run -test -c "$CFG" || die "Xray не принял настройки выхода"
+
+    cat > /usr/local/sbin/panks-ru <<'SCRIPT'
+#!/usr/bin/env bash
+# PanksVPN: hands connections of WDTT clients to Russian addresses to the local Xray. "up" or "down".
+set -u
+WDTT=10.66.66.0/24; MARK=0x5052; TABLE=5052; PORT=12345
+rules() { # -A adds, -D removes
+    local a=$1 p first=$1
+    [ "$a" = -A ] && first=-I # ahead of the firewall's own rules
+    for p in tcp udp; do
+        iptables -w -t mangle "$a" PREROUTING -s $WDTT -m set --match-set panks_ru dst -p $p -j TPROXY --on-ip 127.0.0.1 --on-port $PORT --tproxy-mark $MARK/$MARK
+        # The firewall would drop them: their port is the site's, not one that is open here.
+        iptables -w "$first" INPUT -m mark --mark $MARK/$MARK -j ACCEPT
+        # The Xray port itself is not for the outside.
+        iptables -w "$a" INPUT ! -i lo -p $p --dport $PORT -m mark ! --mark $MARK/$MARK -j DROP
+    done
+}
+case "${1:-}" in
+up)
+    set -e
+    rules -D 2>/dev/null || true
+    ipset create panks_ru hash:net maxelem 131072 -exist
+    ip rule del fwmark $MARK/$MARK table $TABLE 2>/dev/null || true
+    ip rule add fwmark $MARK/$MARK table $TABLE priority $TABLE
+    ip route replace local 0.0.0.0/0 dev lo table $TABLE
+    rules -A
+    ;;
+down)
+    rules -D 2>/dev/null
+    ip rule del fwmark $MARK/$MARK table $TABLE 2>/dev/null
+    ip route flush table $TABLE 2>/dev/null
+    exit 0
+    ;;
+*) echo "usage: panks-ru up|down" >&2; exit 2 ;;
+esac
+SCRIPT
+    chmod 755 /usr/local/sbin/panks-ru
+    cat > /etc/systemd/system/$UNIT.service <<UNITFILE
+[Unit]
+Description=PanksVPN: Russian sites from WDTT through the Russian exit
+Wants=network-online.target
+After=network-online.target panks-ru-list.service
+[Service]
+Environment=GOMEMLIMIT=48MiB
+Environment=GOGC=60
+ExecStartPre=/usr/local/sbin/panks-ru up
+ExecStart=$XRAY run -c $CFG
+ExecStopPost=/usr/local/sbin/panks-ru down
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
+UNITFILE
     quiet systemctl daemon-reload
     quiet systemctl enable --now panks-ru-list.timer
-    install_service
-    say 100 "Российские сайты пойдут через выход"
-    result "{\"publicKey\":\"$pub\"}"
+    quiet systemctl enable $UNIT
+    quiet systemctl restart $UNIT || die "Служба выхода не запустилась: $(reason)"
+    sleep 2
+    systemctl is-active --quiet $UNIT || die "Служба выхода не запустилась: $(reason)"
+    say 100 "Российские сайты пойдут через РФ-сервер"
+    result "{}"
     ;;
 link:unlink)
-    quiet systemctl disable --now $UNIT || true
+    stop_all; forget_wireguard
     quiet systemctl disable --now panks-ru-list.timer || true
-    rm -f "$CONF" "$ENVF" /etc/systemd/system/$UNIT.service /etc/systemd/system/panks-ru-list.service /etc/systemd/system/panks-ru-list.timer \
-        /etc/sysctl.d/98-panksvpn-ru.conf /usr/local/sbin/panks-ru /usr/local/sbin/panks-ru-list
+    rm -f "$CFG" /etc/panksvpn/ru.env /etc/systemd/system/$UNIT.service /etc/systemd/system/panks-ru-list.service /etc/systemd/system/panks-ru-list.timer \
+        /usr/local/sbin/panks-ru /usr/local/sbin/panks-ru-list
     quiet systemctl daemon-reload || true
     ipset destroy panks_ru 2>/dev/null || true
     say 100 "Российские сайты снова выходят с этого сервера"

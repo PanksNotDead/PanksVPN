@@ -95,6 +95,8 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.panksvpn.core.AppRouting
 import com.panksvpn.ui.UpdateCard
 import com.panksvpn.ui.UpdateState
+import com.panksvpn.ui.UpdateDialog
+import com.panksvpn.ui.UpdateJobService
 import com.panksvpn.core.Flags
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.RadioButton
@@ -129,6 +131,7 @@ class ClientActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         TunnelManager.initObservers(this)
         RefreshJobService.schedule(this)
+        UpdateJobService.schedule(this)
         enableEdgeToEdge()
         if (savedInstanceState == null) incoming.value = intent?.dataString
         setContent {
@@ -582,6 +585,7 @@ private fun SettingsScreen(
         }
         UpdateCard()
         TextButton({ scope.launch { UpdateState.check(context, manual = true) } }) { Text("Проверить обновления") }
+        UpdateDialog()
         Text("PanksVPN ${BuildConfig.VERSION_NAME}. Свободная программа по лицензии GPL-3.0, основана на WDTT-Plus (TARVIS) и Xray-core.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
     }

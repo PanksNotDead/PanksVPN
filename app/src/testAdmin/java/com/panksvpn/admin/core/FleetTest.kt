@@ -233,13 +233,15 @@ class LimitAndExitTest {
         assertFalse(fleet().users(load()).single().enable)
     }
 
-    @Test fun theExitAndTunnelAddressesSurviveSaving() {
-        val state = AdminState(servers.mapIndexed { i, s -> if (i == 0) s.copy(ruIp = "10.77.77.2") else s }, exit = RuExit("5.5.5.5", 2222, "root", "SHA256:x", "pub=", 51000))
+    @Test fun anExitIsSavedAndKeptOutOfTheFleet() {
+        val exit = servers[1].copy(exit = true)
+        val state = AdminState(listOf(servers[0].copy(ruExit = exit.id), exit))
         val back = AdminCodec.decode(AdminCodec.encode(state))
-        assertEquals(state.exit, back.exit); assertEquals(listOf("10.77.77.2", ""), back.servers.map { it.ruIp })
-        assertEquals("10.77.77.3", back.nextRuIp())
-        assertNull(AdminCodec.decode(AdminCodec.encode(AdminState())).exit)
-        assertEquals("10.77.77.2", AdminState().nextRuIp())
+        assertEquals(listOf(exit.id, ""), back.servers.map { it.ruExit }); assertEquals(listOf(false, true), back.servers.map { it.exit })
+        assertEquals(listOf(servers[0].id), back.vpn.map { it.id }); assertEquals(listOf(exit.id), back.exits.map { it.id })
+        // An old save from 1.6.0 with a WireGuard exit still loads.
+        val old = AdminCodec.encode(AdminState(servers)).replace("\"servers\":", "\"exit\":{\"host\":\"5.5.5.5\"},\"servers\":")
+        assertEquals(2, AdminCodec.decode(old).servers.size)
     }
 }
 

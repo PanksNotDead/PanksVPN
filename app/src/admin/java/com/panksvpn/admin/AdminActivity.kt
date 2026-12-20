@@ -14,7 +14,6 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import com.panksvpn.admin.core.Backup
-import com.panksvpn.admin.core.RuExit
 import com.panksvpn.admin.core.TrafficHistory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -120,6 +119,8 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.OutlinedButton
 import com.panksvpn.ui.UpdateState
+import com.panksvpn.ui.UpdateDialog
+import com.panksvpn.ui.UpdateJobService
 import com.panksvpn.ui.UpdateCard
 import com.panksvpn.admin.core.Protocols
 import com.panksvpn.admin.core.Countries
@@ -150,6 +151,7 @@ class AdminActivity : FragmentActivity() {
         enableEdgeToEdge()
         locked.value = AdminPrefs.lock(this) && savedInstanceState?.getBoolean("unlocked") != true
         runCatching { Alerts.schedule(this) }
+        UpdateJobService.schedule(this)
         setContent { PanksTheme { if (locked.value) LockScreen(::unlock) else AdminApp(::askToLock) } }
     }
 
@@ -317,27 +319,23 @@ private fun AdminApp(onLock: (Boolean, (String) -> Unit) -> Unit = { _, _ -> }) 
                 onRemove = { s -> work("Удаление", "Сервер убран из приложения") { repo.removeServer(s.id) } },
                 onPaid = { s, until -> scope.launch { runCatching { repo.setPaid(s.id, until) } } },
                 onEdit = { s, name, country, day -> work("Сохранение сервера", "Сохранено. Клиенты увидят новое название после обновления подписки") { repo.editServer(s.id, name, country, day) } },
-                exit = state.exit,
-                onExitInstall = { host, port, user, password ->
-                    withKey("Установка РФ-сервера", "РФ-сервер готов. Подключите к нему серверы в их меню", state.exit?.takeIf { it.host == host }?.hostKey.orEmpty()) { key ->
-                        repo.installExit(host, port, user, password, key) { p, t -> installing = p to t }
-                    }
+                onExit = { s, exitId, password ->
+                    if (exitId.isNotEmpty()) withKey("Подключение к РФ-выходу", "Русские сайты через WDTT пойдут через РФ-сервер", s.hostKey) { key -> repo.linkExit(s, exitId, password, key) { p, t -> installing = p to t } }
+                    else withKey("Отключение РФ-выхода", "Русские сайты снова выходят с сервера", s.hostKey) { key -> repo.unlinkExit(s, password, key) { p, t -> installing = p to t } }
                 },
-                onExitForget = { scope.launch { repo.forgetExit() } },
-                onExit = { s, link, password, exitPassword ->
-                    if (link) withKey("Подключение к РФ-выходу", "Русские сайты через WDTT пойдут через РФ-сервер", s.hostKey) { key -> repo.linkExit(s, password, key, exitPassword) { p, t -> installing = p to t } }
-                    else withKey("Отключение РФ-выхода", "Русские сайты снова выходят с сервера", s.hostKey) { key -> repo.unlinkExit(s, password, key, exitPassword) { p, t -> installing = p to t } }
-                },
+                onRole = { s, exit -> work(if (exit) "Перевод в РФ-выход" else "Перевод в обычный сервер", if (exit) "«${s.name}» теперь РФ-выход" else "«${s.name}» снова обычный сервер") { repo.setExit(s.id, exit) } },
                 onReplace = { old, new, remove -> work("Замена сервера", "«${new.name}» заменил «${old.name}»") { repo.replaceServer(old.id, new.id, remove) } })
-            Page.USERS -> UsersPage(modifier, users, state.servers, live, busy.isEmpty(),
+            Page.USERS -> UsersPage(modifier, users, state.vpn, live, busy.isEmpty(),
                 onAdd = { names, expiry, group, access, day, limit -> work("Создание пользователей", "Готово") { repo.addUsers(names, expiry, group, access, day, limit) } },
                 onExtend = { emails -> work("Продление", "Продлено на месяц") { repo.extendGroup(emails) } },
                 onChange = { u -> work("Сохранение", "Сохранено") { repo.change(listOf(u)) } },
                 onDelete = { u -> work("Удаление", "Пользователь удалён") { repo.deleteUser(u.email) } },
                 onChangeMany = { list, done -> work("Сохранение группы", done) { repo.change(list) } },
                 onDeleteMany = { emails -> work("Удаление группы", "Удалено: ${emails.size}") { repo.deleteUsers(emails) } })
-            Page.INSTALL -> InstallPage(modifier, users, busy.isEmpty()) { data, skip ->
-                withKey("Установка сервера", "Сервер установлен", "") { key -> repo.install(data, key, skip) { p, t -> installing = p to t }.also { page = Page.SERVERS } }
+            Page.INSTALL -> InstallPage(modifier, users, busy.isEmpty()) { data, skip, asExit ->
+                withKey("Установка сервера", if (asExit) "РФ-выход установлен. Подключите к нему серверы в их меню" else "Сервер установлен", "") { key ->
+                    repo.install(data, key, skip, { p, t -> installing = p to t }, asExit).also { page = Page.SERVERS }
+                }
             }
             Page.EXISTING -> ExistingPage(modifier, busy.isEmpty()) { name, url, token ->
                 work("Подключение к панели", "Сервер добавлен. Нажмите «Синхронизировать», чтобы перенести пользователей") { repo.addExisting(name, url, token); page = Page.SERVERS }
@@ -399,13 +397,11 @@ private fun ServersPage(
     onInstall: () -> Unit, onExisting: () -> Unit,
     onRestart: (Server, Boolean) -> Unit, onUpdate: (Server, String) -> Unit, onRemove: (Server) -> Unit,
     onEdit: (Server, String, String, Int) -> Unit = { _, _, _, _ -> }, onPaid: (Server, Long) -> Unit = { _, _ -> },
-    exit: RuExit? = null, onExitInstall: (String, Int, String, String) -> Unit = { _, _, _, _ -> }, onExitForget: () -> Unit = {},
-    onExit: (Server, Boolean, String, String) -> Unit = { _, _, _, _ -> }, onReplace: (Server, Server, Boolean) -> Unit = { _, _, _ -> },
+    onExit: (Server, String, String) -> Unit = { _, _, _ -> }, onReplace: (Server, Server, Boolean) -> Unit = { _, _, _ -> },
+    onRole: (Server, Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var editRouting by remember { mutableStateOf(false) }
-    var installExit by remember { mutableStateOf(false) }
-    if (installExit) ExitInstallDialog(exit, { installExit = false }) { h, p, u, pw -> installExit = false; onExitInstall(h, p, u, pw) }
     var showOnline by remember { mutableStateOf(false) }
     if (showOnline) AlertDialog({ showOnline = false }, title = { Text("Сейчас в сети") }, text = {
         val rows = servers.flatMap { s -> live[s.id]?.status?.online.orEmpty().map { it to Countries.label(s) } }.groupBy({ it.first }, { it.second }).toSortedMap()
@@ -425,8 +421,11 @@ private fun ServersPage(
             }
         }
         item { UpdateCard() }
-        items(servers, key = { it.id }) { ServerCard(it, live[it.id], idle, onRestart, onUpdate, onRemove, onEdit, onPaid, ServerExtra(exit, servers.filter { s -> s.id != it.id }, onExit, onReplace)) }
-        if (servers.isNotEmpty()) item { ExitCard(exit, servers.count { it.ruIp.isNotEmpty() }, idle, { installExit = true }, onExitForget) }
+        items(servers, key = { it.id }) {
+            ServerCard(it, live[it.id], idle, onRestart, onUpdate, onRemove, onEdit, onPaid,
+                ServerExtra(servers.filter { s -> s.exit && s.id != it.id }, servers.filter { s -> s.id != it.id && !s.exit }, servers.count { s -> s.ruExit == it.id }, onExit, onReplace, onRole))
+        }
+        if (servers.isNotEmpty() && servers.none { it.exit }) item { ExitCard() }
         if (servers.isNotEmpty()) item {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -444,6 +443,7 @@ private fun ServersPage(
             TextButton(onExisting, Modifier.fillMaxWidth(), enabled = idle) { Text("Добавить существующую панель 3x-ui") }
             val scope = rememberCoroutineScope()
             TextButton({ scope.launch { UpdateState.check(context, manual = true) } }, Modifier.fillMaxWidth()) { Text("Проверить обновления · версия ${BuildConfig.VERSION_NAME}") }
+            UpdateDialog()
         }
     }
     if (editRouting) RoutingDialog(routing, { editRouting = false }) { editRouting = false; onRouting(it) }
@@ -565,11 +565,12 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
                     DropdownMenuItem({ Text("Изменить сервер") }, { menu = false; dialog = "edit" }, enabled = idle)
                     DropdownMenuItem({ Text("Панель 3x-ui: вход") }, { menu = false; dialog = "panel" })
                     if (server.sshHost.isNotBlank()) DropdownMenuItem({ Text("Обновить панель") }, { menu = false; dialog = "update" }, enabled = idle)
-                    if (server.sshHost.isNotBlank() && extra.exit?.ready == true) {
-                        if (server.ruIp.isEmpty()) DropdownMenuItem({ Text("Русские сайты через РФ-выход") }, { menu = false; dialog = "link" }, enabled = idle)
-                        else DropdownMenuItem({ Text("Русские сайты напрямую") }, { menu = false; dialog = "unlink" }, enabled = idle)
+                    if (!server.exit && server.sshHost.isNotBlank()) {
+                        if (server.ruExit.isNotEmpty()) DropdownMenuItem({ Text("Русские сайты напрямую") }, { menu = false; dialog = "unlink" }, enabled = idle)
+                        else if (extra.exits.isNotEmpty()) DropdownMenuItem({ Text("Русские сайты через РФ-выход") }, { menu = false; dialog = "link" }, enabled = idle)
                     }
-                    DropdownMenuItem({ Text("Заменить на другой сервер…") }, { menu = false; dialog = "replace" }, enabled = idle)
+                    if (!server.exit) DropdownMenuItem({ Text("Заменить на другой сервер…") }, { menu = false; dialog = "replace" }, enabled = idle)
+                    DropdownMenuItem({ Text(if (server.exit) "Сделать обычным сервером" else "Сделать РФ-выходом") }, { menu = false; dialog = "role" }, enabled = idle)
                     DropdownMenuItem({ Text("Перезапустить VPN (Xray)") }, { menu = false; onRestart(server, false) }, enabled = idle)
                     DropdownMenuItem({ Text("Перезапустить панель") }, { menu = false; onRestart(server, true) }, enabled = idle)
                     DropdownMenuItem({ Text("Убрать из приложения", color = MaterialTheme.colorScheme.error) }, { menu = false; dialog = "remove" }, enabled = idle)
@@ -586,7 +587,8 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
                 Text(if (problems.isEmpty()) "Работает · " + (if (status.wdttInstalled) "VLESS и WDTT" else "VLESS") else problems.joinToString(" · "),
                     color = if (problems.isEmpty()) Good else Warn, style = MaterialTheme.typography.bodyMedium)
                 if (status.disk >= Alerts.DISK_FULL) Text("Диск заполнен на ${status.disk}%", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                if (server.ruIp.isNotEmpty()) Hint("Русские сайты через WDTT выходят через РФ-сервер")
+                if (server.ruExit.isNotEmpty()) Hint("Русские сайты через WDTT выходят через РФ-сервер")
+                if (server.exit) Hint("РФ-выход: без пользователей, через него работают серверов: ${extra.linked}")
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
                     Metric("В сети", "${status.online.size}")
                     Metric("Трафик", Formatter.formatShortFileSize(context, status.vpnUp + status.vpnDown))
@@ -646,7 +648,11 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
             }, confirmButton = { Button({ dialog = ""; onUpdate(server, password) }, enabled = password.isNotEmpty()) { Text("Обновить") } }, dismissButton = { TextButton({ dialog = "" }) { Text("Отмена") } })
         }
         "edit" -> EditServerDialog(server, { dialog = "" }) { name, country, day -> dialog = ""; onEdit(server, name, country, day) }
-        "link", "unlink" -> extra.exit?.let { exit -> ExitLinkDialog(server, exit, dialog == "link", { dialog = "" }) { p, e -> val link = dialog == "link"; dialog = ""; extra.onExit(server, link, p, e) } }
+        "link", "unlink" -> ExitLinkDialog(server, if (dialog == "link") extra.exits else emptyList(), { dialog = "" }) { exitId, p -> dialog = ""; extra.onExit(server, exitId, p) }
+        "role" -> AlertDialog({ dialog = "" }, title = { Text(if (server.exit) "Сделать обычным сервером?" else "Сделать РФ-выходом?") }, text = {
+            Text(if (server.exit) "Пользователи снова получат доступ к «${server.name}» и увидят его в подписках."
+                else "«${server.name}» будет только выпускать в интернет российские сайты для других серверов. Пользователи с него будут удалены и исчезнут из подписок на нём; на других серверах всё останется.")
+        }, confirmButton = { Button({ dialog = ""; extra.onRole(server, !server.exit) }) { Text("Да") } }, dismissButton = { TextButton({ dialog = "" }) { Text("Отмена") } })
         "replace" -> ReplaceDialog(server, extra.others, { dialog = "" }) { target, remove -> dialog = ""; extra.onReplace(server, target, remove) }
         "remove" -> AlertDialog({ dialog = "" }, title = { Text("Убрать «${server.name}»?") }, text = { Text("Сам сервер продолжит работать, но приложение забудет его и ключ управления. Чтобы он исчез из подписок, нажмите потом «Синхронизировать».") },
             confirmButton = { Button({ dialog = ""; onRemove(server) }) { Text("Убрать") } }, dismissButton = { TextButton({ dialog = "" }) { Text("Отмена") } })
@@ -874,7 +880,8 @@ private fun qrCode(text: String): android.graphics.Bitmap? = runCatching {
 }.getOrNull()
 
 @Composable
-private fun InstallPage(modifier: Modifier, users: List<User>, idle: Boolean, onInstall: (InstallForm, Set<String>) -> Unit) {
+private fun InstallPage(modifier: Modifier, users: List<User>, idle: Boolean, onInstall: (InstallForm, Set<String>, Boolean) -> Unit) {
+    var asExit by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var form by remember { mutableStateOf(InstallForm()) }
     var file by remember { mutableStateOf("") }
@@ -888,6 +895,10 @@ private fun InstallPage(modifier: Modifier, users: List<User>, idle: Boolean, on
     }
     Column(modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp, 8.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Hint("Нужен чистый VPS с Debian 11+ или Ubuntu 20.04+ (amd64). Домен должен уже вести на него.")
+        Card {
+            Check("Это РФ-выход для WDTT", asExit) { asExit = it }
+            Hint("Сервер в России без пользователей. Другие серверы будут отправлять через него российские сайты из WDTT внутри VLESS Reality на 443: со стороны это посетители его сайта. Без своего файла поставится заглушка интернет-магазина.")
+        }
         Card {
             Text("Доступ к серверу", style = MaterialTheme.typography.titleMedium)
             Field("Название, его увидят пользователи", form.name) { form = form.copy(name = it.take(40)) }
@@ -910,15 +921,15 @@ private fun InstallPage(modifier: Modifier, users: List<User>, idle: Boolean, on
             TextButton({ picker.launch("text/html") }) { Text("Выбрать HTML-файл") }
             if (file.isNotEmpty()) Hint(file)
         }
-        if (users.isNotEmpty()) Card {
+        if (users.isNotEmpty() && !asExit) Card {
             Text("Перенести пользователей", style = MaterialTheme.typography.titleMedium)
             Check("Всех", skip.isEmpty()) { skip = if (it) emptySet() else users.mapTo(HashSet()) { u -> u.email } }
             users.forEach { u -> Check(u.email, u.email !in skip) { on -> skip = if (on) skip - u.email else skip + u.email } }
-        } else Hint("Пользователей добавите после установки на вкладке «Пользователи».")
+        } else if (!asExit) Hint("Пользователей добавите после установки на вкладке «Пользователи».")
         Check("Принимаю условия Let’s Encrypt, чтобы получить сертификат", form.acceptTerms) { form = form.copy(acceptTerms = it) }
         TextButton({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://letsencrypt.org/repository/"))) } }) { Text("Прочитать условия") }
         if (showProblem) form.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button({ showProblem = true; if (form.problem() == null) onInstall(form, skip) }, Modifier.fillMaxWidth().height(52.dp), enabled = idle) { Text("Установить") }
+        Button({ showProblem = true; if (form.problem() == null) onInstall(form, skip, asExit) }, Modifier.fillMaxWidth().height(52.dp), enabled = idle) { Text("Установить") }
     }
 }
 

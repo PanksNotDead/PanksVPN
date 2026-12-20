@@ -32,6 +32,8 @@ data class PanelClient(
 
 class ExternalLink(val kind: String, val value: String, val remark: String, val raw: JSONObject)
 
+class RealityEndpoint(val port: Int, val publicKey: String, val shortId: String, val serverName: String, val fingerprint: String)
+
 class PanelApi(private val http: PanelHttp) {
     private fun request(method: String, path: String, body: JSONObject? = null): Any? {
         val text = http.call(method, path, body?.toString())
@@ -75,6 +77,18 @@ class PanelApi(private val http: PanelHttp) {
             val stream = runCatching { inbound.optJSONObject("streamSettings") ?: JSONObject(inbound.optString("streamSettings")) }.getOrDefault(JSONObject())
             inbound.getInt("id") to (stream.optString("network") in setOf("tcp", "raw") && stream.optString("security") in setOf("tls", "reality"))
         }
+
+    /** How another server reaches this one over VLESS Reality on 443, the way the apps do. */
+    fun reality(): RealityEndpoint = objects(get("/inbounds/list") as? JSONArray)
+        .filter { it.optString("protocol") == "vless" && it.optBoolean("enable") }
+        .firstNotNullOfOrNull { inbound ->
+            val stream = runCatching { inbound.optJSONObject("streamSettings") ?: JSONObject(inbound.optString("streamSettings")) }.getOrNull()
+            val r = stream?.optJSONObject("realitySettings")
+            if (stream == null || r == null || stream.optString("security") != "reality" || stream.optString("network") !in setOf("tcp", "raw")) null
+            else RealityEndpoint(inbound.getInt("port"), r.optJSONObject("settings")?.optString("publicKey").orEmpty(),
+                strings(r.optJSONArray("shortIds")).firstOrNull().orEmpty(), strings(r.optJSONArray("serverNames")).firstOrNull().orEmpty(),
+                r.optJSONObject("settings")?.optString("fingerprint").orEmpty().ifBlank { "chrome" })
+        }?.takeIf { it.publicKey.isNotEmpty() && it.serverName.isNotEmpty() } ?: throw PanelException("На РФ-сервере нет подключения VLESS Reality")
 
     fun create(client: PanelClient) {
         val inbounds = vlessInbounds()

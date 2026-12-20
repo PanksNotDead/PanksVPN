@@ -29,7 +29,6 @@ import com.panksvpn.admin.core.PanelHttp
 import com.panksvpn.admin.core.PanelStatus
 import com.panksvpn.admin.core.Server
 import com.panksvpn.admin.core.RoutingPresets
-import com.panksvpn.admin.core.RuExit
 import com.panksvpn.admin.core.shellEnv
 import com.panksvpn.admin.core.SyncReport
 import com.panksvpn.admin.core.User
@@ -202,10 +201,10 @@ class AdminRepository private constructor(private val context: Context) {
         return sync(users)
     }
 
-    private fun fleet(s: AdminState = stored.value) = Fleet(s.servers, s.deleted, ::api)
+    private fun fleet(s: AdminState = stored.value) = Fleet(s.vpn, s.deleted, ::api)
 
     fun users(s: AdminState, l: Map<String, Live>): List<User> =
-        Fleet(s.servers, s.deleted, ::api).users(s.servers.mapNotNull { x -> l[x.id]?.clients?.let { x to it } }.toMap())
+        Fleet(s.vpn, s.deleted, ::api).users(s.vpn.mapNotNull { x -> l[x.id]?.clients?.let { x to it } }.toMap())
 
     private suspend fun sync(users: List<User>, skip: (User, Server) -> Boolean = { _, _ -> false }): SyncReport = fleetLock.withLock {
         withContext(Dispatchers.IO) { fleet().sync(users, skip) }.also { refresh() }
@@ -383,7 +382,7 @@ class AdminRepository private constructor(private val context: Context) {
     private fun panelPackage(): Package = JSONObject(context.assets.open("panel.json").use { it.readBytes().decodeToString() })
         .let { Package(it.getString("url"), it.getString("sha256")) }
 
-    suspend fun install(form: InstallForm, hostKey: String, skipUsers: Set<String>, onStep: (Int, String) -> Unit): SyncReport = withContext(Dispatchers.IO) {
+    suspend fun install(form: InstallForm, hostKey: String, skipUsers: Set<String>, onStep: (Int, String) -> Unit, asExit: Boolean = false): SyncReport = withContext(Dispatchers.IO) {
         form.problem()?.let { throw PanelException(it) }
         val domain = form.domain.trim().lowercase()
         if (stored.value.servers.any { it.domain == domain }) throw PanelException("Сервер с этим доменом уже добавлен")
@@ -392,7 +391,7 @@ class AdminRepository private constructor(private val context: Context) {
         val result: InstallResult = try {
             val output = runInstaller(session, form, form.config(pack.url, pack.sha), mapOf(
                 "install-server.sh" to { context.assets.open("install-server.sh") }, "deploy.sh" to { context.assets.open("deploy.sh") },
-                "wdtt-server" to { context.assets.open("server") }, "index.html" to { form.html.ifBlank { InstallForm.DEFAULT_HTML }.byteInputStream() },
+                "wdtt-server" to { context.assets.open("server") }, "index.html" to { if (form.html.isBlank() && asExit) context.assets.open("ru-site.html") else form.html.ifBlank { InstallForm.DEFAULT_HTML }.byteInputStream() },
             ), onStep)
             output.error?.let { throw PanelException(it) }
             output.result ?: throw PanelException("Связь с сервером прервалась. Проверьте его и повторите")
@@ -402,11 +401,12 @@ class AdminRepository private constructor(private val context: Context) {
 
         val subPath = "/" + UUID.randomUUID().toString().take(8) + "/"
         val server = Server(UUID.randomUUID().toString(), form.name.trim(), result.panelUrl, result.token, "https://$domain:${form.subPort.trim()}$subPath",
-            result.username, result.password, form.host.trim(), form.sshPort.trim().toInt(), form.user.trim(), hostKey, result.cert, form.country)
+            result.username, result.password, form.host.trim(), form.sshPort.trim().toInt(), form.user.trim(), hostKey, result.cert, form.country, exit = asExit)
         // Saved before the next steps: the panel's key is shown only once and must not be lost.
         edit { it.copy(servers = it.servers + server) }
         onStep(100, "Настраиваю панель")
         finishSetup(server)
+        if (asExit) { refresh(); return@withContext SyncReport(0, emptyList()) }
         onStep(100, "Переношу пользователей")
         refresh()
         val moving = skipUsers
@@ -439,50 +439,56 @@ class AdminRepository private constructor(private val context: Context) {
         return output.json ?: throw PanelException("Сервер не сообщил результат. Подробности на сервере: /var/log/panksvpn-install.log")
     }
 
-    /** Sets up the clean server in Russia as the exit for Russian sites. */
-    suspend fun installExit(host: String, port: Int, user: String, password: String, hostKey: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
-        val session = connect(host.trim(), port, user.trim(), password, hostKey)
-        try {
-            val j = ruScript(session, user.trim(), password, shellEnv("ROLE" to "exit", "MODE" to "install"), onStep)
-            edit { it.copy(exit = RuExit(host.trim(), port, user.trim(), hostKey, j.getString("publicKey"), j.getInt("port"))) }
-        } catch (e: IOException) { throw PanelException("Связь с РФ-сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
-    }
+    /** The exit's own client for [server]: one per linked server, so its traffic shows in the exit's panel. */
+    private fun exitEmail(server: Server) = "exit-" + server.id.filter(Char::isLetterOrDigit).take(12)
 
-    /** The exit's own connection: its key was confirmed when it was set up. */
-    private fun exitSession(exit: RuExit, password: String): Session = try { connect(exit.host, exit.sshPort, exit.sshUser, password, exit.hostKey) }
-        catch (e: UnknownHostKey) { throw PanelException("Ключ РФ-сервера изменился с момента установки. Если вы переустанавливали его систему, установите выход заново") }
-
-    /** Russian sites from this server's WDTT clients go out through the exit. */
-    suspend fun linkExit(server: Server, password: String, hostKey: String, exitPassword: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
-        val exit = stored.value.exit?.takeIf { it.ready } ?: throw PanelException("Сначала установите РФ-сервер")
-        val ip = server.ruIp.ifBlank { stored.value.nextRuIp() }
-        val key = run {
-            val session = connect(server.sshHost, server.sshPort, server.sshUser, password, hostKey)
-            try {
-                ruScript(session, server.sshUser, password, shellEnv("ROLE" to "link", "MODE" to "link", "EXIT_HOST" to exit.host, "EXIT_PORT" to exit.port.toString(),
-                    "EXIT_KEY" to exit.publicKey, "LOCAL_IP" to ip), onStep).getString("publicKey")
-            } catch (e: IOException) { throw PanelException("Связь с сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
+    /**
+     * Russian sites from this server's WDTT clients go out through the Russian exit, inside VLESS Reality on 443:
+     * to anyone watching, the server is one more visitor of the exit's site.
+     */
+    suspend fun linkExit(server: Server, exitId: String, password: String, hostKey: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
+        val exit = stored.value.servers.firstOrNull { it.id == exitId && it.exit } ?: throw PanelException("РФ-сервер не найден")
+        onStep(10, "Готовлю РФ-сервер")
+        val panel = api(exit)
+        val endpoint = retry { panel.reality() }
+        val email = exitEmail(server)
+        val client = retry { panel.clients() }.firstOrNull { it.email == email } ?: PanelClient(email, UUID.randomUUID().toString(), UUID.randomUUID().toString().take(16), 0, true, "РФ-выход", 0, 0).also { c ->
+            retry { panel.create(c) }
         }
-        val session = exitSession(exit, exitPassword)
-        try { ruScript(session, exit.sshUser, exitPassword, shellEnv("ROLE" to "exit", "MODE" to "peer", "PEER_KEY" to key, "PEER_IP" to ip), onStep) }
-        catch (e: IOException) { throw PanelException("Связь с РФ-сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
-        edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(ruIp = ip, hostKey = hostKey) else it }) }
+        if (!client.enable) retry { panel.update(client.copy(enable = true)) }
+        val session = connect(server.sshHost, server.sshPort, server.sshUser, password, hostKey)
+        try {
+            ruScript(session, server.sshUser, password, shellEnv("ROLE" to "link", "MODE" to "link", "EXIT_HOST" to exit.domain, "EXIT_PORT" to endpoint.port.toString(),
+                "EXIT_ID" to client.uuid, "EXIT_PBK" to endpoint.publicKey, "EXIT_SID" to endpoint.shortId, "EXIT_SNI" to endpoint.serverName, "EXIT_FP" to endpoint.fingerprint), onStep)
+        } catch (e: IOException) { throw PanelException("Связь с сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
+        edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(ruExit = exit.id, hostKey = hostKey) else it }) }
     }
 
-    /** Russian sites leave from the server itself again. The exit is told too when its password is given. */
-    suspend fun unlinkExit(server: Server, password: String, hostKey: String, exitPassword: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
+    /** Russian sites leave from the server itself again. */
+    suspend fun unlinkExit(server: Server, password: String, hostKey: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
         val session = connect(server.sshHost, server.sshPort, server.sshUser, password, hostKey)
         try { ruScript(session, server.sshUser, password, shellEnv("ROLE" to "link", "MODE" to "unlink"), onStep) }
         catch (e: IOException) { throw PanelException("Связь с сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
-        val exit = stored.value.exit
-        if (exit != null && exitPassword.isNotEmpty() && server.ruIp.isNotEmpty()) runCatching {
-            val s = exitSession(exit, exitPassword)
-            try { ruScript(s, exit.sshUser, exitPassword, shellEnv("ROLE" to "exit", "MODE" to "unpeer", "PEER_IP" to server.ruIp), onStep) } finally { s.disconnect() }
-        }
-        edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(ruIp = "", hostKey = hostKey) else it }) }
+        stored.value.servers.firstOrNull { it.id == server.ruExit }?.let { exit -> runCatching { api(exit).delete(exitEmail(server)) } }
+        edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(ruExit = "", hostKey = hostKey) else it }) }
     }
 
-    suspend fun forgetExit() = edit { it.copy(exit = null) }
+    /**
+     * A server becomes a Russian exit or an ordinary one again. An exit carries no people: their access to it is removed,
+     * and the next sync gives it back if it becomes ordinary.
+     */
+    suspend fun setExit(serverId: String, exit: Boolean): SyncReport {
+        val server = stored.value.servers.first { it.id == serverId }
+        if (!exit && stored.value.servers.any { it.ruExit == serverId }) throw PanelException("Сначала отключите от него серверы, которые через него работают")
+        if (exit && server.ruExit.isNotEmpty()) throw PanelException("Этот сервер сам отправляет русские сайты через выход. Сначала отключите это")
+        edit { s -> s.copy(servers = s.servers.map { if (it.id == serverId) it.copy(exit = exit) else it }) }
+        if (exit) withContext(Dispatchers.IO) {
+            val panel = api(server)
+            retry { panel.clients() }.filterNot { it.email.startsWith("exit-") }.forEach { c -> runCatching { panel.wdttDelete(c.email) }; retry { panel.delete(c.email) } }
+        }
+        refresh()
+        return if (exit) SyncReport(0, emptyList()) else sync(users(stored.value, live.value))
+    }
 
     suspend fun rememberKey(server: Server, key: String) = edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(hostKey = key) else it }) }
 
