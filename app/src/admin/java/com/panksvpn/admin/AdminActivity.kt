@@ -190,6 +190,12 @@ private fun AdminApp() {
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Reminders to pay for servers come as notifications.
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
     LaunchedEffect(Unit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { if (busy.isEmpty()) runCatching { repo.refresh() }; delay(15_000) } }
     }
@@ -227,6 +233,7 @@ private fun AdminApp() {
                 onRestart = { s, panel -> work("Перезапуск", "Перезапущено") { repo.restart(s, panel); delay(3_000); repo.refresh() } },
                 onUpdate = { s, password -> withKey("Обновление панели", "Панель обновлена", s.hostKey) { key -> repo.updatePanel(s, password, key) { p, t -> installing = p to t }; repo.rememberKey(s, key) } },
                 onRemove = { s -> work("Удаление", "Сервер убран из приложения") { repo.removeServer(s.id) } },
+                onPaid = { s, until -> scope.launch { runCatching { repo.setPaid(s.id, until) } } },
                 onEdit = { s, name, country, day -> work("Сохранение сервера", "Сохранено. Клиенты увидят новое название после обновления подписки") { repo.editServer(s.id, name, country, day) } })
             Page.USERS -> UsersPage(modifier, users, state.servers, live, busy.isEmpty(),
                 onAdd = { names, expiry, group, access, day -> work("Создание пользователей", "Готово") { repo.addUsers(names, expiry, group, access, day) } },
@@ -285,7 +292,7 @@ private fun ServersPage(
     modifier: Modifier, servers: List<Server>, live: Map<String, Live>, broken: Boolean, idle: Boolean, routing: String, onRouting: (String) -> Unit,
     onInstall: () -> Unit, onExisting: () -> Unit,
     onRestart: (Server, Boolean) -> Unit, onUpdate: (Server, String) -> Unit, onRemove: (Server) -> Unit,
-    onEdit: (Server, String, String, Int) -> Unit = { _, _, _, _ -> },
+    onEdit: (Server, String, String, Int) -> Unit = { _, _, _, _ -> }, onPaid: (Server, Long) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var editRouting by remember { mutableStateOf(false) }
@@ -308,7 +315,7 @@ private fun ServersPage(
             }
         }
         item { UpdateCard() }
-        items(servers, key = { it.id }) { ServerCard(it, live[it.id], idle, onRestart, onUpdate, onRemove, onEdit) }
+        items(servers, key = { it.id }) { ServerCard(it, live[it.id], idle, onRestart, onUpdate, onRemove, onEdit, onPaid) }
         if (servers.isNotEmpty()) item {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -417,11 +424,13 @@ private fun AccessFields(access: Access, resetDay: Int, servers: List<Server>, o
 
 @Composable
 private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (Server, Boolean) -> Unit, onUpdate: (Server, String) -> Unit, onRemove: (Server) -> Unit,
-    onEdit: (Server, String, String, Int) -> Unit) {
+    onEdit: (Server, String, String, Int) -> Unit, onPaid: (Server, Long) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
+    var details by remember { mutableStateOf(false) }
     val status = live?.status
+    val now = System.currentTimeMillis()
     val color = when { live == null -> MaterialTheme.colorScheme.outline; status == null -> MaterialTheme.colorScheme.error; status.xrayRunning -> Good; else -> Warn }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -433,33 +442,64 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
             Box {
                 IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "Действия с сервером ${server.name}") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Открыть панель 3x-ui") }, { menu = false; dialog = "panel" })
-                    DropdownMenuItem({ Text("Название, страна, сброс трафика") }, { menu = false; dialog = "edit" }, enabled = idle)
-                    DropdownMenuItem({ Text("Перезапустить Xray") }, { menu = false; onRestart(server, false) }, enabled = idle)
-                    DropdownMenuItem({ Text("Перезапустить панель") }, { menu = false; onRestart(server, true) }, enabled = idle)
+                    DropdownMenuItem({ Text("Изменить сервер") }, { menu = false; dialog = "edit" }, enabled = idle)
+                    DropdownMenuItem({ Text("Панель 3x-ui: вход") }, { menu = false; dialog = "panel" })
                     if (server.sshHost.isNotBlank()) DropdownMenuItem({ Text("Обновить панель") }, { menu = false; dialog = "update" }, enabled = idle)
-                    DropdownMenuItem({ Text("Убрать из приложения") }, { menu = false; dialog = "remove" }, enabled = idle)
+                    DropdownMenuItem({ Text("Перезапустить VPN (Xray)") }, { menu = false; onRestart(server, false) }, enabled = idle)
+                    DropdownMenuItem({ Text("Перезапустить панель") }, { menu = false; onRestart(server, true) }, enabled = idle)
+                    DropdownMenuItem({ Text("Убрать из приложения", color = MaterialTheme.colorScheme.error) }, { menu = false; dialog = "remove" }, enabled = idle)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         when {
             live == null -> Hint("Проверяю…")
             status == null -> Text(live.error, color = MaterialTheme.colorScheme.error)
             else -> {
-                Row(Modifier.fillMaxWidth()) {
-                    Metric("В сети", "${status.online.size}"); Metric("Процессор", "${status.cpu}%"); Metric("Память", "${status.memory}%"); Metric("Диск", "${status.disk}%")
+                val problems = listOfNotNull(if (!status.xrayRunning) "VLESS остановлен" else null, if (status.wdttInstalled && !status.wdttRunning) "WDTT остановлен" else null,
+                    if (server.pendingCert.isNotEmpty()) "настройка не закончена, нажмите «Синхронизировать»" else null)
+                Text(if (problems.isEmpty()) "Работает · " + (if (status.wdttInstalled) "VLESS и WDTT" else "VLESS") else problems.joinToString(" · "),
+                    color = if (problems.isEmpty()) Good else Warn, style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Metric("В сети", "${status.online.size}")
+                    Metric("Трафик", Formatter.formatShortFileSize(context, status.vpnUp + status.vpnDown))
+                    Metric("Нагрузка", "${maxOf(status.cpu, status.memory)}%")
                 }
-                Hint("↓ ${Formatter.formatShortFileSize(context, status.down)}/с  ↑ ${Formatter.formatShortFileSize(context, status.up)}/с · работает ${uptime(status.uptime)}", Modifier.padding(top = 10.dp))
-                Hint("Трафик с последнего сброса: ${Formatter.formatShortFileSize(context, status.vpnUp + status.vpnDown)} (↓ ${Formatter.formatShortFileSize(context, status.vpnDown)}  ↑ ${Formatter.formatShortFileSize(context, status.vpnUp)})" +
-                    if (server.resetDay > 0) " · сброс ${server.resetDay}-го" else "", Modifier.testTag("server-traffic"))
-                Hint((if (status.xrayRunning) "VLESS работает" else "Xray остановлен") + " · " +
-                    when { status.wdttRunning -> "WDTT работает"; status.wdttInstalled -> "WDTT остановлен"; else -> "без WDTT" },
-                    color = if (status.xrayRunning && (status.wdttRunning || !status.wdttInstalled)) MaterialTheme.colorScheme.onSurfaceVariant else Warn)
-                if (server.pendingCert.isNotEmpty()) Hint("Настройка не закончена. Нажмите «Синхронизировать».", color = Warn)
+                if (details) {
+                    Hint("Процессор ${status.cpu}% · память ${status.memory}% · диск ${status.disk}%", Modifier.padding(top = 8.dp))
+                    Hint("Сейчас ↓ ${Formatter.formatShortFileSize(context, status.down)}/с  ↑ ${Formatter.formatShortFileSize(context, status.up)}/с · работает ${uptime(status.uptime)}")
+                    Hint("Трафик с последнего сброса: ↓ ${Formatter.formatShortFileSize(context, status.vpnDown)}  ↑ ${Formatter.formatShortFileSize(context, status.vpnUp)}" +
+                        (if (server.resetDay > 0) " · сброс ${server.resetDay}-го" else ""), Modifier.testTag("server-traffic"))
+                }
+                TextButton({ details = !details }, contentPadding = PaddingValues(0.dp)) { Text(if (details) "Скрыть подробности" else "Подробнее") }
             }
         }
+        // When the server itself has to be paid for at the hosting company.
+        val days = if (server.paidUntil > 0) ((server.paidUntil - now) / 86_400_000L) else null
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(enabled = idle) { dialog = "paid" }.padding(vertical = 6.dp).testTag("paid"), verticalAlignment = Alignment.CenterVertically) {
+            Text(when {
+                server.paidUntil <= 0 -> "Дата оплаты сервера не указана"
+                server.paidUntil < now -> "Оплата сервера просрочена с ${shortDate(server.paidUntil)}"
+                else -> "Оплачен до ${shortDate(server.paidUntil)} · " + if (days == 0L) "меньше суток" else "ещё $days дн."
+            }, color = when { server.paidUntil <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant; days != null && days < 3 -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.onSurface },
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Text(if (server.paidUntil > 0) "Изменить" else "Указать", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
     }
+    if (dialog == "paid") AlertDialog({ dialog = "" }, title = { Text("Оплата сервера") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("До какого дня сервер оплачен у хостера. Напомню за 3 дня, за 1 день и за 12 часов.")
+            if (server.paidUntil > 0) Hint("Сейчас: до ${shortDate(server.paidUntil)}")
+        }
+    }, confirmButton = {
+        Column(horizontalAlignment = Alignment.End) {
+            if (server.paidUntil > 0) TextButton({ dialog = ""; onPaid(server, Fleet.plusMonth(server.paidUntil, now)) }) { Text("Оплатил ещё месяц → ${shortDate(Fleet.plusMonth(server.paidUntil, now))}") }
+            TextButton({ dialog = "paidDate" }) { Text("Выбрать дату…") }
+            if (server.paidUntil > 0) TextButton({ dialog = ""; onPaid(server, 0) }) { Text("Не напоминать") }
+            TextButton({ dialog = "" }) { Text("Отмена") }
+        }
+    })
+    if (dialog == "paidDate") DatePick(server.paidUntil, { dialog = "" }) { dialog = ""; onPaid(server, it) }
     when (dialog) {
         "panel" -> AlertDialog({ dialog = "" }, title = { Text("Панель ${server.name}") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -526,18 +566,18 @@ private fun UsersPage(
             }
         }
         group?.let { g -> item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ extending = true }, Modifier.fillMaxWidth(), enabled = idle) { Text("Продлить группу «$g» на месяц") }
-                OutlinedButton({ copy(context, Fleet.groupText(users.filter { it.group == g }, servers), false) }, Modifier.fillMaxWidth().testTag("copy-group")) {
-                    Text("Скопировать подписки группы «$g»")
+            val members = users.filter { it.group == g }
+            var actions by remember { mutableStateOf(false) }
+            Box {
+                Button({ actions = true }, Modifier.fillMaxWidth().testTag("group-actions"), enabled = idle) { Text("Действия с группой «$g» · ${members.size}") }
+                DropdownMenu(actions, { actions = false }) {
+                    DropdownMenuItem({ Text("Продлить всем на месяц") }, { actions = false; extending = true })
+                    DropdownMenuItem({ Text("Одна дата окончания для всех…") }, { actions = false; groupDate = true })
+                    DropdownMenuItem({ Text("Скопировать подписки всех") }, { actions = false; copy(context, Fleet.groupText(members, servers), false) }, modifier = Modifier.testTag("copy-group"))
+                    if (members.any { it.enable }) DropdownMenuItem({ Text("Приостановить подписки") }, { actions = false; onChangeMany(members.map { it.copy(enable = false) }, "Подписки группы «$g» приостановлены") })
+                    else DropdownMenuItem({ Text("Возобновить подписки") }, { actions = false; onChangeMany(members.map { it.copy(enable = true) }, "Подписки группы «$g» снова работают") })
+                    DropdownMenuItem({ Text("Удалить группу", color = MaterialTheme.colorScheme.error) }, { actions = false; groupDelete = true })
                 }
-                val members = users.filter { it.group == g }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ groupDate = true }, Modifier.weight(1f), enabled = idle) { Text("Дата окончания") }
-                    if (members.any { it.enable }) OutlinedButton({ onChangeMany(members.map { it.copy(enable = false) }, "Подписки группы «$g» приостановлены") }, Modifier.weight(1f), enabled = idle) { Text("Приостановить") }
-                    else OutlinedButton({ onChangeMany(members.map { it.copy(enable = true) }, "Подписки группы «$g» снова работают") }, Modifier.weight(1f), enabled = idle) { Text("Возобновить") }
-                }
-                TextButton({ groupDelete = true }, Modifier.fillMaxWidth(), enabled = idle) { Text("Удалить группу «$g»", color = MaterialTheme.colorScheme.error) }
             }
         } }
         items(shown, key = { it.email }) { u ->
@@ -580,6 +620,13 @@ private fun UsersPage(
 private fun term(u: User, now: Long): String = listOfNotNull(
     when { !u.enable && !u.expired(now) -> "Выключен"; u.expiry == 0L -> "Бессрочно"; u.expiry < 0 -> "Срок пойдёт с первого входа"; u.expired(now) -> "Закончился ${date(u.expiry)}"; else -> "до ${date(u.expiry)}" },
     u.group.ifBlank { null }).joinToString(" · ")
+
+@Composable
+private fun Section(title: String) = Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+
+@Composable
+private fun SmallAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+    OutlinedButton(onClick, modifier, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
 private fun shortDate(ms: Long): String = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(ms))
 
@@ -648,26 +695,37 @@ private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose
     } else if (delete) AlertDialog({ delete = false }, title = { Text("Удалить «${user.email}»?") }, text = { Text("Доступ пропадёт на всех серверах, включая WDTT. Вернуть эту же ссылку не получится.") },
         confirmButton = { Button({ delete = false; onClose(); onDelete(user) }) { Text("Удалить") } }, dismissButton = { TextButton({ delete = false }) { Text("Отмена") } })
     else AlertDialog(onClose, title = { Text(user.email) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Hint(term(user, System.currentTimeMillis()) + " · трафик ${Formatter.formatShortFileSize(context, user.used)}")
-            Hint("Серверы: " + servers.filter { it.id in user.servers }.joinToString(", ") { s -> Countries.label(s) + (user.usage[s.id]?.let { " — " + Formatter.formatShortFileSize(context, it) } ?: "") })
-            Hint(user.access.protocols.title + (if (user.access.domains.isEmpty()) " · все серверы" else " · выбранные серверы") +
-                (if (user.resetDay > 0) " · сброс трафика ${user.resetDay}-го" else ""))
-            TextButton({ access = true }, enabled = idle) { Text("Подключения, серверы и сброс трафика") }
-            if (qr && share.isNotEmpty()) remember(share) { qrCode(share) }?.let { Image(it.asImageBitmap(), "QR-код подписки", Modifier.padding(vertical = 8.dp).size(240.dp).align(Alignment.CenterHorizontally)) }
+        val now = System.currentTimeMillis()
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(term(user, now), color = if (!user.enable || user.expired(now)) MaterialTheme.colorScheme.error else Good, fontWeight = FontWeight.Medium)
+            Hint("Трафик: ${Formatter.formatShortFileSize(context, user.used)}" + servers.filter { it.id in user.servers && (user.usage[it.id] ?: 0) > 0 }
+                .joinToString("") { s -> "\n· ${Countries.label(s)}: ${Formatter.formatShortFileSize(context, user.usage[s.id] ?: 0)}" })
+            Section("Подписка")
             if (share.isEmpty()) Hint("Подписка появится, когда на сервере включены подписки по HTTPS", color = Warn) else {
-                TextButton({ context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, share), "Отправить подписку")) }) { Text("Отправить подписку") }
-                TextButton({ copy(context, share, true) }) { Text("Скопировать подписку") }
-                TextButton({ qr = !qr }) { Text(if (qr) "Скрыть QR-код" else "Показать QR-код") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallAction("Отправить", Modifier.weight(1f)) { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, share), "Отправить подписку")) }
+                    SmallAction("Копировать", Modifier.weight(1f)) { copy(context, share, true) }
+                    SmallAction(if (qr) "Скрыть QR" else "QR-код", Modifier.weight(1f)) { qr = !qr }
+                }
+                if (qr) remember(share) { qrCode(share) }?.let { Image(it.asImageBitmap(), "QR-код подписки", Modifier.size(240.dp).align(Alignment.CenterHorizontally)) }
             }
+            Section("Срок")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (user.expiry > 0) SmallAction("+1 месяц", Modifier.weight(1f), idle) { onClose(); onExtend(setOf(user.email)) }
+                SmallAction("Дата…", Modifier.weight(1f), idle) { picking = true }
+                SmallAction(if (user.expiry == 0L) "На месяц" else "Бессрочно", Modifier.weight(1f), idle) {
+                    onClose(); onChange(if (user.expiry == 0L) user.copy(expiry = Fleet.monthsFromNow(1, System.currentTimeMillis())) else user.copy(expiry = 0, enable = true))
+                }
+            }
+            Section("Доступ")
+            Hint(user.access.protocols.title + (if (user.access.domains.isEmpty()) " · все серверы" else " · " + servers.filter { user.access.allows(it) }.joinToString(", ") { Countries.label(it) }) +
+                (if (user.resetDay > 0) " · сброс трафика ${user.resetDay}-го" else ""))
+            SmallAction("Изменить доступ", Modifier.fillMaxWidth(), idle) { access = true }
             HorizontalDivider()
-            if (user.expiry > 0) TextButton({ onClose(); onExtend(setOf(user.email)) }, enabled = idle) { Text("Продлить на месяц") }
-            TextButton({ picking = true }, enabled = idle) { Text("Дата окончания…") }
-            TextButton({ onClose(); onChange(if (user.expiry == 0L) user.copy(expiry = Fleet.plusMonth(0, System.currentTimeMillis())) else user.copy(expiry = 0, enable = true)) }, enabled = idle) {
-                Text(if (user.expiry == 0L) "Ограничить одним месяцем" else "Сделать бессрочным")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SmallAction(if (user.enable) "Приостановить" else "Включить", Modifier.weight(1f), idle) { onClose(); onChange(user.copy(enable = !user.enable)) }
+                OutlinedButton({ delete = true }, Modifier.weight(1f), enabled = idle) { Text("Удалить", color = MaterialTheme.colorScheme.error, maxLines = 1) }
             }
-            TextButton({ onClose(); onChange(user.copy(enable = !user.enable)) }, enabled = idle) { Text(if (user.enable) "Выключить доступ" else "Включить доступ") }
-            TextButton({ delete = true }, enabled = idle) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
         }
     }, confirmButton = { Button(onClose) { Text("Закрыть") } })
 }

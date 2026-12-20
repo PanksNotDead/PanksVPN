@@ -88,7 +88,11 @@ class AdminRepository private constructor(private val context: Context) {
             try { out.write(secure.encrypt(AdminCodec.encode(next)).toByteArray()); file.finishWrite(out) } catch (e: Exception) { file.failWrite(out); throw e }
         }
         stored.value = next
+        runCatching { PaymentReminders.schedule(context, next) }
     }
+
+    /** Until when the server is paid at the hosting company; reminders come 3 days, 1 day and 12 hours before. */
+    suspend fun setPaid(id: String, until: Long) = edit { s -> s.copy(servers = s.servers.map { if (it.id == id) it.copy(paidUntil = until) else it }) }
 
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS)
         .followRedirects(false).build()

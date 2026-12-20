@@ -57,16 +57,14 @@ class SubscriptionUpdater(private val http: HttpGet, private val clock: () -> Lo
                 if (reply.code != 200) { problems += "$host: ответ ${reply.code}"; continue }
                 val parsed = SubscriptionParser.parse(reply.body, reply.headers)
                 if (parsed.nodes.isEmpty()) { problems += "$host: нет серверов"; continue }
-                val info = reply.headers["subscription-userinfo"].orEmpty().split(';').mapNotNull {
-                    val value = it.substringAfter('=', "").trim().toLongOrNull() ?: return@mapNotNull null
-                    it.substringBefore('=').trim().lowercase() to value
-                }.toMap()
+                val info = userInfo(reply.headers)
+                val sources = (sub.urls + parsed.mirrors).distinct().take(MAX_SOURCES)
                 return sub.copy(
                     title = parsed.title.ifBlank { sub.title }, nodes = parsed.nodes, lastGoodUrl = url, updatedAt = clock(),
-                    urls = (sub.urls + parsed.mirrors).distinct().take(MAX_SOURCES),
+                    urls = sources,
                     updateHours = if (sub.hoursByUser) sub.updateHours else reply.headers["profile-update-interval"]?.trim()?.toIntOrNull()?.coerceIn(1, 168) ?: sub.updateHours,
                     announce = SubscriptionParser.text(reply.headers["announce"]).take(500),
-                    used = (info["upload"] ?: 0) + (info["download"] ?: 0), total = info["total"] ?: 0,
+                    used = (info["upload"] ?: 0) + (info["download"] ?: 0) + otherServersUsage(url, sources), total = info["total"] ?: 0,
                     expiresAt = (info["expire"] ?: 0) * 1000, error = "",
                     routing = routingOf(reply.headers),
                 )
@@ -75,8 +73,30 @@ class SubscriptionUpdater(private val http: HttpGet, private val clock: () -> Lo
         return sub.copy(error = problems.joinToString("; ").ifBlank { "Нет адресов подписки" })
     }
 
+    /**
+     * Each server counts only the traffic that went through it, so the others are asked too and the sum is shown,
+     * the same figure the admin app sees. A server that does not answer simply adds nothing.
+     */
+    private fun otherServersUsage(used: String, sources: List<String>): Long {
+        val host = runCatching { URI(used).host }.getOrNull()
+        val others = sources.filter { runCatching { URI(it).host }.getOrNull().let { h -> h != null && h != host } }
+            .distinctBy { runCatching { URI(it).host }.getOrNull() }
+        if (others.isEmpty()) return 0
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(others.size, 6))
+        return try {
+            others.map { u -> pool.submit<Long> {
+                runCatching { http.get(u).takeIf { it.code == 200 }?.let { r -> userInfo(r.headers).let { (it["upload"] ?: 0) + (it["download"] ?: 0) } } ?: 0L }.getOrDefault(0L)
+            } }.sumOf { f -> runCatching { f.get(15, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(0L) }
+        } finally { pool.shutdownNow() }
+    }
+
     companion object {
         const val MAX_SOURCES = 32
+
+        fun userInfo(headers: Map<String, String>): Map<String, Long> = headers["subscription-userinfo"].orEmpty().split(';').mapNotNull {
+            val value = it.substringAfter('=', "").trim().toLongOrNull() ?: return@mapNotNull null
+            it.substringBefore('=').trim().lowercase() to value
+        }.toMap()
 
         /** The server switches its rules on with `Routing-Enable`; without it the rules are dropped. */
         fun routingOf(headers: Map<String, String>): String {

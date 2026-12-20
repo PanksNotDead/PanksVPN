@@ -478,6 +478,8 @@ internal fun sleepDelayDescription(totalMinutes: Int): String {
 
 class TunnelService : Service() {
     companion object {
+        /** One more notification button supplied by the app built on this engine. */
+        @Volatile var extraNotificationAction: ((Context) -> NotificationCompat.Action?)? = null
         @Volatile private var activeInstance: TunnelService? = null
         internal val hasPendingConnection: Boolean
             get() = activeInstance?.let { it.pendingStartJob?.isActive == true || it.isTunnelPaused } == true
@@ -4050,6 +4052,8 @@ class TunnelService : Service() {
             )
             builder.addAction(R.drawable.ic_stop, spec.title, actionIntent)
         }
+        // PanksVPN adds its own button (the delay check) without the engine knowing about it.
+        extraNotificationAction?.invoke(this)?.let { builder.addAction(it) }
         if (deadlineWallMs != null) {
             builder
                 .setShowWhen(true)

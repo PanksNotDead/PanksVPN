@@ -78,7 +78,7 @@ class CoreTest {
     }
 
     @Test fun deadServersDoNotBreakUpdate() {
-        val calls = mutableListOf<String>()
+        val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
         val http = HttpGet { url ->
             calls += url
             when {
@@ -92,7 +92,7 @@ class CoreTest {
         assertEquals("https://c.com/1", updated.lastGoodUrl); assertEquals(1, updated.nodes.size); assertEquals("", updated.error)
         assertEquals(3, updated.used); assertEquals(10, updated.total); assertEquals(100_000, updated.expiresAt); assertEquals(6, updated.updateHours)
         calls.clear(); SubscriptionUpdater(http).update(updated)
-        assertEquals(listOf("https://c.com/1"), calls)
+        assertEquals("the working source goes first", "https://c.com/1", calls.first())
     }
 
     @Test fun savedServersSurviveWhenAllSourcesFail() {
@@ -281,5 +281,14 @@ class CoreTest {
         val direct = (0 until c.getJSONArray("outbounds").length()).map { c.getJSONArray("outbounds").getJSONObject(it) }.first { it.getString("tag") == "direct" }
         assertEquals("UseIPv4", direct.getJSONObject("settings").getString("domainStrategy"))
         assertEquals("address rules still apply to named sites", "IPIfNonMatch", c.getJSONObject("routing").getString("domainStrategy"))
+    }
+
+    @Test fun trafficOfAllServersIsAdded() {
+        val http = HttpGet { url ->
+            val n = when { "a.com" in url -> "upload=100; download=200"; "b.com" in url -> "upload=1000; download=2000"; else -> throw java.io.IOException() }
+            HttpReply(200, b64(reality), mapOf("subscription-userinfo" to "$n; total=0; expire=0"))
+        }
+        val sub = Subscription("s", "t", listOf("https://a.com/s/1", "https://b.com/s/1", "https://c.com/s/1"))
+        assertEquals("a dead server adds nothing", 3300, SubscriptionUpdater(http).update(sub).used)
     }
 }

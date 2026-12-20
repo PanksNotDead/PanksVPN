@@ -178,6 +178,7 @@ class ClientRepository private constructor(private val context: Context) {
         @Volatile private var instance: ClientRepository? = null
         fun get(context: Context): ClientRepository = instance ?: synchronized(this) {
             SubscriptionParser.allowEmulatorHttp = BuildConfig.DEBUG
+            com.wdtt.plus.TunnelService.extraNotificationAction = PingResult::wdttAction
             instance ?: ClientRepository(context.applicationContext).also { instance = it }
         }
     }

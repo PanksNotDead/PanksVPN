@@ -165,7 +165,7 @@ command -v sshd > /dev/null || [ -x /usr/sbin/sshd ] || sudo apt-get install -y 
 sudo mkdir -p /run/sshd; sudo ssh-keygen -A > /dev/null
 sudo /usr/sbin/sshd -p 2222 -o PermitRootLogin=yes -o PasswordAuthentication=yes -o UsePAM=yes -o PidFile=none -o "Subsystem=sftp internal-sftp" -f /dev/null
 sudo systemctl stop nginx apache2 2> /dev/null || true
-adb install -r "$2"
+adb install -r "$2"; adb shell pm grant com.panksvpn.admin android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n com.panksvpn.admin/.AdminActivity
 wait_text "Серверов пока нет"; adb exec-out screencap -p > "$OUT/7-admin.png"
 tap "Пользователи"; wait_text "Сначала добавьте сервер"; tap "Серверы"; wait_text "Серверов пока нет"

@@ -66,6 +66,14 @@ class XrayVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_PING) {
+            // The button in the notification: one check through the tunnel, the answer in a short notification.
+            scope.launch {
+                val ms = runCatching { core?.measureDelay(CHECK_URL) ?: -1L }.getOrDefault(-1L)
+                PingResult.show(this@XrayVpnService, last.name, ms)
+            }
+            return START_NOT_STICKY
+        }
         lastStartId = startId
         val links = intent?.getStringArrayListExtra(EXTRA_LINKS).orEmpty()
         if (intent?.action == ACTION_STOP || links.isEmpty()) {
@@ -237,6 +245,7 @@ class XrayVpnService : VpnService() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_panks_status).setContentTitle(getString(R.string.app_brand)).setContentText(text)
             .setContentIntent(openApp()).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(0, getString(R.string.ping), PendingIntent.getService(this, 3, Intent(this, javaClass).setAction(ACTION_PING), PendingIntent.FLAG_IMMUTABLE))
             .addAction(0, getString(R.string.disconnect), stop).build()
         ServiceCompat.startForeground(this, NOTIFICATION, notification,
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
@@ -262,6 +271,7 @@ class XrayVpnService : VpnService() {
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_APPS = "apps"
         private const val EXTRA_RULES = "rules"
+        private const val ACTION_PING = "com.panksvpn.PING"
         private const val ACTION_STOP = "com.panksvpn.STOP"
         const val STATUS = ".XRAY_STATUS"
         const val QUERY = ".XRAY_QUERY"

@@ -186,4 +186,15 @@ class FleetTest {
         val text = Fleet.groupText(users, servers)
         assertTrue(text, text.startsWith("ann:\n" + servers[0].subBase + "s1\n" + servers[1].subBase + "s1\n\nБоб:\n" + servers[0].subBase + "s2"))
     }
+
+    @Test fun serverPaymentReminders() {
+        val h = com.panksvpn.ui.Deadlines.HOUR; val now = 1_000_000_000_000L
+        val item = com.panksvpn.ui.Deadlines.Item("1", "Finland", now + 80 * h)
+        assertEquals(now + 8 * h, com.panksvpn.ui.Deadlines.next(listOf(item), now))
+        val w = com.panksvpn.ui.Deadlines.due(listOf(item), now + 70 * h, emptySet()).single()
+        assertEquals("only the nearest warning", 12 * h, w.lead); assertEquals("12 часов", com.panksvpn.ui.Deadlines.left(w.lead))
+        assertTrue(com.panksvpn.ui.Deadlines.due(listOf(item), now + 71 * h, com.panksvpn.ui.Deadlines.covered(w).toSet()).isEmpty())
+        val back = AdminCodec.decode(AdminCodec.encode(AdminState(servers.map { it.copy(paidUntil = 123) })))
+        assertEquals(123, back.servers[0].paidUntil)
+    }
 }

@@ -521,13 +521,26 @@ private fun SettingsScreen(
                 Spacer(Modifier.width(12.dp)); Switch(failover, onFailover)
             }
         }
+        Text("Что идёт через VPN", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+        Text("Два независимых фильтра. Приложения: какие программы вообще пользуются VPN — выбираете вы. Сайты: что из этого трафика " +
+            "открыть напрямую (например, российские сайты) или заблокировать (рекламу) — решает сервер.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(onClick = onApps, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.testTag("apps")) {
+            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Приложения через VPN", style = MaterialTheme.typography.titleMedium)
+                    Text(routingSummary(routing) + ". Для VLESS и WDTT.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
         Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp)) {
             Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Правила маршрутизации с сервера", style = MaterialTheme.typography.titleMedium)
+                    Text("Сайты по правилам сервера", style = MaterialTheme.typography.titleMedium)
                     Text(when {
                         serverRules == null -> "Сервер пока не прислал правил. Они загрузятся вместе с подпиской."
-                        else -> "Профиль «$serverRules»: какие сайты открывать напрямую, через VPN или блокировать. Обновляется вместе с подпиской и сразу применяется. Действует для VLESS и других протоколов Xray."
+                        else -> "Профиль «$serverRules». Обновляется вместе с подпиской. Только для VLESS: WDTT пропускает через туннель всё."
                     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val now = when {
                         onWdtt && serverRules != null -> "Сейчас подключён WDTT: он передаёт весь трафик через туннель, правила на него не действуют."
@@ -537,15 +550,6 @@ private fun SettingsScreen(
                         color = if (now.startsWith("Ядро")) MaterialTheme.colorScheme.error else Good)
                 }
                 Spacer(Modifier.width(12.dp)); Switch(serverRouting, onServerRouting, modifier = Modifier.testTag("server-routing"))
-            }
-        }
-        Surface(onClick = onApps, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.testTag("apps")) {
-            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Приложения через VPN", style = MaterialTheme.typography.titleMedium)
-                    Text(routingSummary(routing), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }
         }
         Text("Доступ через VK для серверов WDTT", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))

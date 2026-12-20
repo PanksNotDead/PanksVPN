@@ -20,6 +20,8 @@ data class Server(
     val country: String = "",
     /** Day of the month when the server's traffic counters start over, 0 for never. */
     val resetDay: Int = 0,
+    /** Until when the server itself is paid at the hosting company, 0 when unknown. */
+    val paidUntil: Long = 0,
 ) {
     val domain: String get() = runCatching { URI(panelUrl).host }.getOrNull().orEmpty().lowercase()
     override fun toString() = "Server($name)"
@@ -70,13 +72,13 @@ object AdminCodec {
     fun encode(s: AdminState): String = JSONObject().put("v", 1).put("deleted", JSONArray(s.deleted.sorted())).put("routing", s.routing)
         .put("servers", JSONArray(s.servers.map { x ->
             JSONObject().put("id", x.id).put("name", x.name).put("url", x.panelUrl).put("token", x.token).put("sub", x.subBase)
-                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert).put("country", x.country).put("resetDay", x.resetDay)
+                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert).put("country", x.country).put("resetDay", x.resetDay).put("paidUntil", x.paidUntil)
         })).toString()
 
     fun decode(text: String): AdminState = JSONObject(text).let { root ->
         AdminState(PanelApi.objects(root.optJSONArray("servers")).map { x ->
             Server(x.getString("id"), x.optString("name"), x.getString("url"), x.getString("token"), x.optString("sub"), x.optString("user"), x.optString("pass"),
-                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"), x.optString("country"), x.optInt("resetDay"))
+                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"), x.optString("country"), x.optInt("resetDay"), x.optLong("paidUntil"))
         }, PanelApi.strings(root.optJSONArray("deleted")).toSet(), if (root.has("routing")) root.optString("routing") else RoutingPresets.RUSSIA)
     }
 }
