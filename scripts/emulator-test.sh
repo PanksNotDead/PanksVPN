@@ -150,7 +150,10 @@ PY
   answer 9.9.9.9 > /dev/null; sleep 1
   after | grep -q "tcp:9.9.9.9:80" || fail "other traffic did not go through the server"
   echo "OK everything else goes through the server"
-  tap "Настройки"; wait_text "Что идёт через VPN"; adb shell input swipe 500 1400 500 700 400; sleep 1; wait_text "Применены правила сервера"; adb exec-out screencap -p > "$OUT/11-rules.png"
+  tap "Настройки"; wait_text "Что идёт через VPN"
+  read -r SW SH < <(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | tr x ' ')
+  for _ in 1 2 3; do ui; grep -q "Применены правила сервера" "$OUT/ui.xml" && break; adb shell input swipe $((SW / 2)) $((SH * 3 / 4)) $((SW / 2)) $((SH * 3 / 10)) 400; sleep 1; done
+  wait_text "Применены правила сервера"; adb exec-out screencap -p > "$OUT/11-rules.png"
   adb shell input keyevent KEYCODE_BACK; sleep 1
   tap "Проверить доступность"; wait_text " мс"
   tap "Отключить"; wait_text 'text="Отключено"'
