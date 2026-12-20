@@ -50,7 +50,7 @@ sudo ip netns exec wc sh -c "ip addr add 10.66.66.9/24 dev wch-in && ip link set
 up="$(ip -4 route show default | awk '{print $5; exit}')"
 sudo iptables -I FORWARD -i wch -j ACCEPT; sudo iptables -I FORWARD -o wch -j ACCEPT
 sudo iptables -t nat -A POSTROUTING -s 10.66.66.0/24 -o "$up" -j MASQUERADE
-sudo ip netns exec wc curl -fsS -m 15 -o /dev/null https://example.com || fail "the fake client has no internet before linking"
+sudo ip netns exec wc curl -sS -m 15 -o /dev/null https://1.1.1.1/ || fail "the fake client has no internet before linking"
 
 # ---- link ----
 out="$(run ROLE=link MODE=link EXIT_HOST=192.168.77.2 EXIT_PORT=51900 EXIT_KEY="$rxpub" LOCAL_IP=10.77.77.2)"
@@ -63,7 +63,7 @@ seen="$(sudo ip netns exec wc curl -fsS -m 15 "http://$RU:8080/")" || fail "the 
 [ "$seen" = 10.77.77.2 ] || fail "the Russian address saw $seen instead of the tunnel address"
 echo "OK Russian address through the exit"
 before="$(sudo ip netns exec rx wg show wg0 transfer | awk '{print $2}')"
-sudo ip netns exec wc curl -fsS -m 15 -o /dev/null https://example.com || fail "other sites stopped working after linking"
+sudo ip netns exec wc curl -sS -m 15 -o /dev/null https://1.1.1.1/ || fail "other sites stopped working after linking"
 after="$(sudo ip netns exec rx wg show wg0 transfer | awk '{print $2}')"
 [ $((after - before)) -lt 2000 ] || fail "other sites went through the exit ($before -> $after bytes)"
 echo "OK other sites leave directly"
@@ -79,7 +79,7 @@ run ROLE=link MODE=unlink > /dev/null
 ! ip link show panks-ru > /dev/null 2>&1 || fail "the tunnel is still there after unlink"
 ! sudo ip rule | grep -q 'fwmark 0x5052' || fail "the routing rule is still there after unlink"
 ! sudo iptables -t mangle -S PREROUTING | grep -q panks_ru || fail "the marking rule is still there after unlink"
-sudo ip netns exec wc curl -fsS -m 15 -o /dev/null https://example.com || fail "the client lost the internet after unlink"
+sudo ip netns exec wc curl -sS -m 15 -o /dev/null https://1.1.1.1/ || fail "the client lost the internet after unlink"
 echo "OK unlink"
 
 # ---- exit role on this machine ----
