@@ -7,8 +7,8 @@ plugins {
 }
 
 // The embedded WDTT engine is v22; its server migration logic needs a code of at least 22.
-val appVersionName = "1.7.0"
-val appVersionCode = 10700
+val appVersionName = "2.0.0"
+val appVersionCode = 20000
 
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
@@ -141,7 +141,14 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/INDEX.LIST"
             excludes += "/META-INF/DEPENDENCIES"
+            // Post-quantum test vectors of Bouncy Castle: SSH never uses them.
+            excludes += "/org/bouncycastle/pqc/**"
         }
+    }
+
+    androidResources {
+        // The Xray library brings its own geoip.dat and geosite.dat (27 MB); the client downloads the server's files instead.
+        ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!geoip.dat", "!geosite.dat")
     }
 
     buildFeatures {
@@ -173,7 +180,8 @@ android {
 
 val goClientDir = rootProject.layout.projectDirectory.dir("go_client")
 val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs")
-val serverAssetFile = layout.projectDirectory.file("src/main/assets/server")
+// Only the admin app installs servers, so only it carries the WDTT server.
+val serverAssetFile = layout.projectDirectory.file("src/admin/assets/server")
 val androidSdkDir = localProperties.getProperty("sdk.dir")
     ?: System.getenv("ANDROID_HOME")
     ?: System.getenv("ANDROID_SDK_ROOT")
@@ -285,6 +293,13 @@ tasks.matching {
 // build them. The standalone installer is intentionally never an Android asset.
 tasks.matching { it.name.contains("Lint", ignoreCase = true) }.configureEach {
     mustRunAfter("buildServerAsset", "buildNativeClient")
+}
+
+// The admin app never opens a tunnel: the WDTT client and WireGuard libraries would only take space.
+androidComponents {
+    onVariants(selector().withFlavor("role" to "admin")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll(listOf("**/libclient.so", "**/libwg-go.so"))
+    }
 }
 
 dependencies {

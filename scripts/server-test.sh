@@ -77,6 +77,8 @@ systemctl is-active --quiet wdtt || fail "WDTT stopped"
 for unit in x-ui wdtt; do sudo grep -q GOMEMLIMIT "/etc/systemd/system/$unit.service.d/panksvpn.conf" || fail "no memory limit for $unit"; done
 grep -q '^worker_processes 1;' /etc/nginx/nginx.conf || fail "nginx still starts a worker per core"
 [ "$(sysctl -n net.ipv4.icmp_echo_ignore_all)" = 1 ] || fail "the server still answers ping"
+if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control; then [ "$(sysctl -n net.ipv4.tcp_congestion_control)" = bbr ] || fail "BBR is available but not used"; fi
+[ "$(sysctl -n net.core.rmem_max)" -ge 7500000 ] || fail "the UDP buffers were not raised"
 if ping -c 1 -W 2 127.0.0.1 > /dev/null 2>&1; then fail "ping got an answer"; fi
 echo "OK no answer to ping"
 mem() { ps -C "$1" -o rss= | awk '{s+=$1} END {printf "%d", s/1024}'; }

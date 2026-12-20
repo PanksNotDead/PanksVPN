@@ -65,8 +65,13 @@ tune() {
     systemctl daemon-reload
     # The server does not answer ping: scanners looking for live hosts do not see it. Clients check it over TCP.
     printf 'net.ipv4.icmp_echo_ignore_all = 1\nnet.ipv6.icmp.echo_ignore_all = 1\n' > /etc/sysctl.d/99-panksvpn.conf
-    sysctl -q -w net.ipv4.icmp_echo_ignore_all=1 > /dev/null 2>&1 || true
-    sysctl -q -w net.ipv6.icmp.echo_ignore_all=1 > /dev/null 2>&1 || true
+    # Faster on lossy mobile links: BBR with fair queueing for VLESS over TCP, bigger UDP buffers for WDTT.
+    modprobe tcp_bbr > /dev/null 2>&1 || true
+    if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2> /dev/null; then
+        printf 'net.core.default_qdisc = fq\nnet.ipv4.tcp_congestion_control = bbr\n' >> /etc/sysctl.d/99-panksvpn.conf
+    fi
+    printf 'net.core.rmem_max = 7500000\nnet.core.wmem_max = 7500000\nnet.ipv4.tcp_fastopen = 3\nnet.ipv4.tcp_slow_start_after_idle = 0\nnet.ipv4.tcp_mtu_probing = 1\n' >> /etc/sysctl.d/99-panksvpn.conf
+    sysctl -q -p /etc/sysctl.d/99-panksvpn.conf > /dev/null 2>&1 || true
     if [ -f /etc/nginx/nginx.conf ] && grep -q '^worker_processes' /etc/nginx/nginx.conf; then
         sed -i 's/^worker_processes .*/worker_processes 1;/' /etc/nginx/nginx.conf
         nginx -t > /dev/null 2>&1 && systemctl reload nginx > /dev/null 2>&1 || true

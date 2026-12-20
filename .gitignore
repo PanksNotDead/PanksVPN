@@ -35,6 +35,7 @@ app/src/main/jniLibs/
 
 # ===== Server binary =====
 app/src/main/assets/server
+app/src/admin/assets/server
 server
 
 # ===== Keystore / Secrets =====
