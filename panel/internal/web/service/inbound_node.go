@@ -1767,9 +1767,9 @@ func (s *InboundService) restartRemoteNodesOnDepletion(nodeIDs []int) {
 }
 
 func (s *InboundService) GetOnlineClients() []string {
-	// Kernel-mode AmneziaWG peers are invisible to Xray's online-users set;
+	// Kernel-mode AmneziaWG peers and WDTT clients are invisible to Xray's online-users set;
 	// their handshakes are the equivalent signal, unioned in once here.
-	kernelOnline := amneziawgkern.GetCollector().OnlineEmails(time.Now())
+	kernelOnline := append(amneziawgkern.GetCollector().OnlineEmails(time.Now()), wdttOnlineEmails(time.Now())...)
 
 	process := currentXrayProcess()
 	if process == nil {

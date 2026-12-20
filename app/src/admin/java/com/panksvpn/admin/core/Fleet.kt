@@ -217,9 +217,12 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
         fun extend(users: List<User>, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<User> =
             users.map { if (it.expiry <= 0) it else it.copy(expiry = plusMonth(it.expiry, now, zone), enable = true) }
 
-        /** Every address on its own line: the client treats them as equal sources of one subscription. */
+        /**
+         * One link, on the first of [servers] the person has (put working servers first). Every server's subscription
+         * lists all servers' connections, and PanksVPN learns the other servers' addresses from it as spare sources.
+         */
         fun shareText(user: User, servers: List<Server>): String =
-            servers.filter { it.subBase.isNotBlank() && (user.servers.isEmpty() || it.id in user.servers) }.joinToString("\n") { it.subBase + user.subId }
+            servers.firstOrNull { it.subBase.isNotBlank() && (user.servers.isEmpty() || it.id in user.servers) }?.let { it.subBase + user.subId }.orEmpty()
 
         /** Everyone in a group with their subscription links, ready to paste into a chat. */
         fun groupText(users: List<User>, servers: List<Server>): String =

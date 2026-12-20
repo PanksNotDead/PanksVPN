@@ -535,7 +535,7 @@ private fun AccessFields(access: Access, resetDay: Int, servers: List<Server>, o
     var limitText by remember { mutableStateOf(if (limitGb > 0) limitGb.toString() else "") }
     Field("Лимит трафика в месяц, ГБ", limitText, Modifier.testTag("limit"), number = true,
         hint = when {
-            limitGb <= 0 -> "Пусто — без лимита. Считается на каждом сервере отдельно, по трафику VLESS"
+            limitGb <= 0 -> "Пусто — без лимита. Считается на каждом сервере отдельно, VLESS и WDTT вместе"
             resetDay == 0 -> "Без дня сброса лимит не обнулится: после ${limitGb} ГБ доступ выключится до продления лимита"
             else -> "После ${limitGb} ГБ на сервере доступ к нему выключится до ${resetDay}-го числа"
         }) { t -> limitText = t.filter(Char::isDigit).take(5); onLimit(limitText.toIntOrNull() ?: 0) }
@@ -679,6 +679,8 @@ private fun UsersPage(
 ) {
     var groupDate by remember { mutableStateOf(false) }
     var groupDelete by remember { mutableStateOf(false) }
+    // The one shared link goes to a server that works now.
+    val sharing = remember(servers, live) { servers.sortedByDescending { live[it.id]?.status?.xrayRunning == true } }
     val context = LocalContext.current
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -710,7 +712,7 @@ private fun UsersPage(
                 DropdownMenu(actions, { actions = false }) {
                     DropdownMenuItem({ Text("Продлить всем на месяц") }, { actions = false; extending = true })
                     DropdownMenuItem({ Text("Одна дата окончания для всех…") }, { actions = false; groupDate = true })
-                    DropdownMenuItem({ Text("Скопировать подписки всех") }, { actions = false; copy(context, Fleet.groupText(members, servers), false) }, modifier = Modifier.testTag("copy-group"))
+                    DropdownMenuItem({ Text("Скопировать подписки всех") }, { actions = false; copy(context, Fleet.groupText(members, sharing), false) }, modifier = Modifier.testTag("copy-group"))
                     if (members.any { it.enable }) DropdownMenuItem({ Text("Приостановить подписки") }, { actions = false; onChangeMany(members.map { it.copy(enable = false) }, "Подписки группы «$g» приостановлены") })
                     else DropdownMenuItem({ Text("Возобновить подписки") }, { actions = false; onChangeMany(members.map { it.copy(enable = true) }, "Подписки группы «$g» снова работают") })
                     DropdownMenuItem({ Text("Удалить группу", color = MaterialTheme.colorScheme.error) }, { actions = false; groupDelete = true })
@@ -751,7 +753,7 @@ private fun UsersPage(
             confirmButton = { Button({ groupDelete = false; onDeleteMany(members.mapTo(HashSet()) { it.email }) }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Удалить: ${members.size}") } },
             dismissButton = { TextButton({ groupDelete = false }) { Text("Отмена") } })
     }
-    users.firstOrNull { it.email == open }?.let { UserDialog(it, servers, idle, { open = null }, onExtend, onChange, onDelete) }
+    users.firstOrNull { it.email == open }?.let { UserDialog(it, servers, idle, { open = null }, onExtend, onChange, onDelete, sharing) }
 }
 
 private fun term(u: User, now: Long): String = listOfNotNull(
@@ -815,10 +817,11 @@ private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () ->
 }
 
 @Composable
-private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose: () -> Unit, onExtend: (Set<String>) -> Unit, onChange: (User) -> Unit, onDelete: (User) -> Unit) {
+private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose: () -> Unit, onExtend: (Set<String>) -> Unit, onChange: (User) -> Unit, onDelete: (User) -> Unit,
+    sharing: List<Server> = servers) {
     val context = LocalContext.current
     val history by remember { AdminRepository.get(context).history }.collectAsStateWithLifecycle()
-    val share = Fleet.shareText(user, servers)
+    val share = Fleet.shareText(user, sharing)
     var qr by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var access by remember { mutableStateOf(false) }

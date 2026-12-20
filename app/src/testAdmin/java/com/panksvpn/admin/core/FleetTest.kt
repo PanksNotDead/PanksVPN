@@ -57,7 +57,7 @@ class FleetTest {
         assertEquals(setOf("b.com" to "vless", "c.com" to "vless", "a.com" to "wdtt", "b.com" to "wdtt"), a.hosts("Иван"))
         assertEquals(listOf("https://b.com:2096/s/", "https://c.com:2096/s/"), PanelApi.strings(a.mirrors))
         assertEquals(0, fleet().sync(fleet().users(load())).changed)
-        assertEquals(3, Fleet.shareText(fleet().users(load())[0], servers).lines().size)
+        assertEquals("one link for any app", servers[0].subBase + users[0].subId, Fleet.shareText(fleet().users(load()).first { it.email == "Иван" }, servers))
     }
 
     @Test fun aDeadServerDoesNotBlockOthersAndIsCaughtUpLater() {
@@ -184,7 +184,9 @@ class FleetTest {
     @Test fun groupLinksForAChat() {
         val users = listOf(User("Боб", "u2", "s2", 0, true, "g", servers = setOf("0")), User("ann", "u1", "s1", 0, true, "g", servers = setOf("0", "1")))
         val text = Fleet.groupText(users, servers)
-        assertTrue(text, text.startsWith("ann:\n" + servers[0].subBase + "s1\n" + servers[1].subBase + "s1\n\nБоб:\n" + servers[0].subBase + "s2"))
+        assertEquals("ann:\n" + servers[0].subBase + "s1\n\nБоб:\n" + servers[0].subBase + "s2", text)
+        // A person without the first server gets a link on one of theirs.
+        assertEquals(servers[1].subBase + "s3", Fleet.shareText(User("c", "u3", "s3", 0, true, "g", servers = setOf("1")), servers))
     }
 
     @Test fun serverPaymentReminders() {

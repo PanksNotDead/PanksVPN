@@ -103,7 +103,13 @@ func (j *XrayTrafficJob) Run() {
 	if j.pending == nil && !j.xrayService.IsXrayRunning() {
 		return
 	}
-	sample, needRestart, clientsDisabled := j.pollTraffic(j.xrayService.GetXrayTraffic)
+	sample, needRestart, clientsDisabled := j.pollTraffic(func() ([]*xray.Traffic, []*xray.ClientTraffic, error) {
+		traffics, clients, err := j.xrayService.GetXrayTraffic()
+		if err != nil {
+			return nil, nil, err
+		}
+		return traffics, service.MergeWdttTraffic(clients, polledAt), nil
+	})
 	if sample == nil {
 		return
 	}
