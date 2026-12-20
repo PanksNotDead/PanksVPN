@@ -173,6 +173,12 @@ command -v sshd > /dev/null || [ -x /usr/sbin/sshd ] || sudo apt-get install -y 
 sudo mkdir -p /run/sshd; sudo ssh-keygen -A > /dev/null
 sudo /usr/sbin/sshd -p 2222 -o PermitRootLogin=yes -o PasswordAuthentication=yes -o UsePAM=yes -o PidFile=none -o "Subsystem=sftp internal-sftp" -f /dev/null
 sudo systemctl stop nginx apache2 2> /dev/null || true
+# Newer runners keep a helper on port 443, which the installer rightly refuses; move it out of the way as in server-test.sh.
+if sudo ss -Hltnp 'sport = :443' | grep -q outbound-proxy; then
+  unit="$(systemctl list-units --type=service --no-legend 2>/dev/null | awk '{print $1}' | grep -i outbound | head -1 || true)"
+  if [ -n "$unit" ]; then sudo systemctl stop "$unit"; else sudo pkill -x outbound-proxy || true; fi
+  sleep 1
+fi
 adb install -r "$2"; adb shell pm grant com.panksvpn.admin android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n com.panksvpn.admin/.AdminActivity
 wait_text "Серверов пока нет"; adb exec-out screencap -p > "$OUT/7-admin.png"
