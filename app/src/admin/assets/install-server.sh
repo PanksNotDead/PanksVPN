@@ -82,14 +82,38 @@ if [ "$MODE" = update ]; then
     [ -f "$CONF/installed" ] || die "Этот сервер ставили не через PanksVPN Admin"
     say 15 "Скачиваю новую версию панели"; fetch_panel
     say 60 "Обновляю панель"
-    rm -rf "$XUI.old"; systemctl stop x-ui; cp -a "$XUI" "$XUI.old"; tune
+    # The Russian exit of 1.7 runs the panel's own Xray file, which cannot be overwritten while it runs.
+    ru_was_on=0; systemctl is-active --quiet panks-ru 2> /dev/null && ru_was_on=1
+    rm -rf "$XUI.old"; cp -a "$XUI" "$XUI.old" || die "Не хватает места на диске для копии панели"
+    # From here on any failure puts the old panel back and starts it, so VLESS is never left stopped.
+    rollback() {
+        trap - ERR
+        systemctl stop x-ui > /dev/null 2>&1 || true
+        if [ -d "$XUI.old" ]; then rm -rf "$XUI" || true; mv "$XUI.old" "$XUI" || true; fi
+        systemctl start x-ui > /dev/null 2>&1 || true
+        [ "$ru_was_on" = 0 ] || systemctl start panks-ru > /dev/null 2>&1 || true
+        die "$1"
+    }
+    trap 'rollback "Обновление не удалось (строка $LINENO), возвращена прежняя версия. Подробности: $LOG"' ERR
+    [ "$ru_was_on" = 0 ] || systemctl stop panks-ru
+    systemctl stop x-ui
+    tune
     cp -a "$HERE/unpacked/x-ui/." "$XUI/"
     install -m 755 "$XUI/x-ui.sh" /usr/bin/x-ui
     if ! systemctl start x-ui || ! sleep 6 || ! systemctl is-active --quiet x-ui; then
-        systemctl stop x-ui || true; rm -rf "$XUI"; mv "$XUI.old" "$XUI"; systemctl start x-ui
-        die "Новая версия не запустилась, возвращена прежняя"
+        rollback "Новая версия не запустилась, возвращена прежняя"
     fi
+    trap 'die "Шаг не выполнен (строка $LINENO). Подробности на сервере в файле $LOG"' ERR
     rm -rf "$XUI.old"
+    if [ "$ru_was_on" = 1 ]; then
+        # Since 1.7.1 the exit keeps its own copy of Xray; older links are moved to it here.
+        if [ -f /etc/systemd/system/panks-ru.service ] && grep -q "ExecStart=$XUI/bin/" /etc/systemd/system/panks-ru.service; then
+            install -d /usr/local/lib/panksvpn && install -m 755 "$XUI/bin/xray-linux-amd64" /usr/local/lib/panksvpn/xray
+            sed -i "s#ExecStart=$XUI/bin/xray-linux-amd64#ExecStart=/usr/local/lib/panksvpn/xray#" /etc/systemd/system/panks-ru.service
+            systemctl daemon-reload
+        fi
+        systemctl start panks-ru || true
+    fi
     say 100 "Панель обновлена"; echo "PANKS_RESULT|$(printf '{}' | base64 -w0)"
     exit 0
 fi

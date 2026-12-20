@@ -16,7 +16,9 @@ LOG=/var/log/panksvpn-install.log
 . "$HERE/config.env"
 : "${ROLE:?}" "${MODE:?}"
 UNIT=panks-ru
-XRAY=/usr/local/x-ui/bin/xray-linux-amd64
+PANEL_XRAY=/usr/local/x-ui/bin/xray-linux-amd64
+# Its own copy: the panel replaces its file on every update, which is impossible while it runs.
+XRAY=/usr/local/lib/panksvpn/xray
 CFG=/etc/panksvpn/ru-xray.json
 LIST_URL=https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv4-aggregated.txt
 
@@ -65,9 +67,11 @@ link:link)
     [[ "${EXIT_SID:-}" =~ ^[0-9a-fA-F]{0,16}$ ]] || die "Неверный shortId"
     [[ "${EXIT_SNI:-}" =~ ^[A-Za-z0-9.-]{3,253}$ ]] || die "Неверное имя сайта"
     [[ "${EXIT_FP:-chrome}" =~ ^[a-z0-9]{2,20}$ ]] || die "Неверный отпечаток"
-    [ -x "$XRAY" ] || die "На сервере нет Xray из панели 3x-ui. Обновите панель"
+    [ -x "$PANEL_XRAY" ] || die "На сервере нет Xray из панели 3x-ui. Обновите панель"
     need ipset iptables curl
     stop_all; forget_wireguard
+    install -d -m 755 /usr/local/lib/panksvpn
+    install -m 755 "$PANEL_XRAY" "$XRAY"
 
     say 40 "Загружаю список российских адресов"
     cat > /usr/local/sbin/panks-ru-list <<LIST
@@ -194,7 +198,7 @@ link:unlink)
     stop_all; forget_wireguard
     quiet systemctl disable --now panks-ru-list.timer || true
     rm -f "$CFG" /etc/panksvpn/ru.env /etc/systemd/system/$UNIT.service /etc/systemd/system/panks-ru-list.service /etc/systemd/system/panks-ru-list.timer \
-        /usr/local/sbin/panks-ru /usr/local/sbin/panks-ru-list
+        /usr/local/sbin/panks-ru /usr/local/sbin/panks-ru-list "$XRAY"
     quiet systemctl daemon-reload || true
     ipset destroy panks_ru 2>/dev/null || true
     say 100 "Российские сайты снова выходят с этого сервера"

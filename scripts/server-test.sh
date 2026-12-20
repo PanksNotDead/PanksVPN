@@ -73,6 +73,27 @@ for _ in $(seq 1 60); do [ "$(sudo grep -c "Панель обновлена" /va
 [ "$(sudo grep -c "Панель обновлена" /var/log/panksvpn-install.log)" -gt "$marks" ] || fail "the update stopped with the connection: $(sudo tail -5 /var/log/panksvpn-install.log)"
 systemctl is-active --quiet x-ui || fail "the panel is stopped after a dropped connection"
 echo "OK update finishes after the connection drops"
+# A server linked to the Russian exit by version 1.7.0: its service runs the panel's own Xray file.
+sudo install -d /etc/panksvpn
+printf '{"inbounds":[{"listen":"127.0.0.1","port":12399,"protocol":"socks"}],"outbounds":[{"protocol":"freedom"}]}' | sudo tee /etc/panksvpn/ru-xray.json > /dev/null
+printf '[Service]\nExecStart=/usr/local/x-ui/bin/xray-linux-amd64 run -c /etc/panksvpn/ru-xray.json\nRestart=always\n[Install]\nWantedBy=multi-user.target\n' | sudo tee /etc/systemd/system/panks-ru.service > /dev/null
+sudo systemctl daemon-reload; sudo systemctl start panks-ru; sleep 2
+systemctl is-active --quiet panks-ru || fail "the fake 1.7.0 exit service did not start"
+prepare update "$2" "$1"; out="$(sudo bash "$dir/install-server.sh" || true)"
+grep -q "^PANKS|100|Панель обновлена" <<< "$out" || fail "update with a 1.7.0 exit link failed: $out"
+systemctl is-active --quiet x-ui || fail "the panel is stopped after updating a server linked to the exit"
+systemctl is-active --quiet panks-ru || fail "the exit service did not come back after the update"
+grep -q "ExecStart=/usr/local/lib/panksvpn/xray" /etc/systemd/system/panks-ru.service || fail "the exit service still uses the panel's Xray"
+sudo systemctl disable --now panks-ru > /dev/null 2>&1; sudo rm -f /etc/systemd/system/panks-ru.service; sudo systemctl daemon-reload
+echo "OK update of a server linked to the Russian exit"
+# Any failure after the panel stopped puts the old panel back and starts it.
+prepare update "$2" "$1"; sudo chattr +i /usr/bin/x-ui 2> /dev/null || true
+out="$(sudo bash "$dir/install-server.sh" || true)"; sudo chattr -i /usr/bin/x-ui 2> /dev/null || true
+if grep -q "^PANKS_ERROR|" <<< "$out"; then
+  grep -q "возвращена прежняя версия" <<< "$out" || fail "a failed update did not say it rolled back: $out"
+  sleep 3; systemctl is-active --quiet x-ui || fail "the panel stayed stopped after a failed update"
+  echo "OK a failed update puts the panel back"
+fi
 systemctl is-active --quiet wdtt || fail "WDTT stopped"
 for unit in x-ui wdtt; do sudo grep -q GOMEMLIMIT "/etc/systemd/system/$unit.service.d/panksvpn.conf" || fail "no memory limit for $unit"; done
 grep -q '^worker_processes 1;' /etc/nginx/nginx.conf || fail "nginx still starts a worker per core"
