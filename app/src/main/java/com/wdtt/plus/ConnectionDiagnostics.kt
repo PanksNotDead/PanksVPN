@@ -40,6 +40,11 @@ internal fun connectionIssueAfterPolicyEvent(
 
 internal fun connectionEventLog(event: String, networkEpoch: Long): ConnectionEventLog? {
     val parts = event.trim().split(' ')
+    if (parts.firstOrNull() == "DETAIL" && parts.size >= 3) {
+        if (parts[1].toLongOrNull() != networkEpoch) return null
+        val detail = parts.drop(2).joinToString(" ").take(220)
+        return ConnectionEventLog("detail_" + detail.hashCode(), "Подробности ошибки: $detail", warning = true)
+    }
     return when (parts.firstOrNull()) {
         "TRY" -> {
             if (parts.size != 2) return null

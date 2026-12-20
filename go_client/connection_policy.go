@@ -473,6 +473,10 @@ func (l *connectionLease) finish(err error, cancelled bool) {
 			return
 		}
 		log.Printf("[CONNECTION] FAILED %d %s %s %s %d", a.epoch, l.path.kind(), l.stage, connectionFailureReason(err), time.Since(l.started).Milliseconds())
+		if connectionFailureReason(err) == "network" && err != nil {
+			// The system's own words ("network is unreachable", "permission denied"...) tell a blocked app from a dead server.
+			log.Printf("[CONNECTION] DETAIL %d %s", a.epoch, connectionDetail(err))
+		}
 		if connectionPathFailure(err) {
 			if l.path.kind() == "udp" || l.path.kind() == "h3" {
 				if a.readyKinds["udp"]+a.readyKinds["h3"] == 0 {
@@ -526,4 +530,13 @@ func connectionFailureReason(err error) string {
 		return "interrupted"
 	}
 	return "network"
+}
+
+// connectionDetail is the error on one short line, for the log the user can send.
+func connectionDetail(err error) string {
+	text := strings.Join(strings.Fields(err.Error()), " ")
+	if len(text) > 220 {
+		text = text[:220]
+	}
+	return text
 }
