@@ -20,6 +20,7 @@ import (
 	"github.com/pion/dtls/v3"
 	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
 	"github.com/pion/logging"
+	"github.com/pion/transport/v4/stdnet"
 	"github.com/pion/turn/v5"
 )
 
@@ -417,6 +418,10 @@ func allocateTURNOnConn(
 	}
 
 	tc, err := turn.NewClient(&turn.ClientConfig{
+		// Without Net, pion lists the phone's network interfaces through netlink. Android blocks that for apps on
+		// some phones (Huawei: "netlinkrib: permission denied") and the relay never opens. The TURN client only
+		// resolves addresses here, so an empty interface list is all it needs.
+		Net:                    &stdnet.Net{},
 		STUNServerAddr:         turnAddr,
 		TURNServerAddr:         turnAddr,
 		Conn:                   turnConn,
