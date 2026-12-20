@@ -95,16 +95,6 @@ class CoreTest {
         assertEquals("the working source goes first", "https://c.com/1", calls.first())
     }
 
-    @Test fun sourcesFollowTheServersOfTheSubscription() {
-        // The phone once learnt x.com; the subscription now consists of c.com and b.com only.
-        val http = HttpGet { url -> if ("c.com" in url) HttpReply(200, b64(reality), mapOf("x-panks-mirrors" to "https://b.com/1")) else throw java.io.IOException() }
-        val sub = Subscription("s", "t", listOf("https://c.com/1", "https://x.com/1", "https://b.com/1"))
-        assertEquals(listOf("https://c.com/1", "https://b.com/1"), SubscriptionUpdater(http).update(sub).urls)
-        // A panel that does not name its mirrors leaves the list alone.
-        val old = SubscriptionUpdater({ HttpReply(200, b64(reality), emptyMap()) }).update(sub)
-        assertEquals(sub.urls, old.urls)
-    }
-
     @Test fun savedServersSurviveWhenAllSourcesFail() {
         val old = Subscription("s", "t", listOf("https://a.com/1"), nodes = listOf(ShareLink.parse(reality)), updatedAt = 1)
         val r = SubscriptionUpdater({ throw java.io.IOException() }).update(old)

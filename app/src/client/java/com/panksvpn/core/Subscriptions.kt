@@ -58,9 +58,7 @@ class SubscriptionUpdater(private val http: HttpGet, private val clock: () -> Lo
                 val parsed = SubscriptionParser.parse(reply.body, reply.headers)
                 if (parsed.nodes.isEmpty()) { problems += "$host: нет серверов"; continue }
                 val info = userInfo(reply.headers)
-                // A panel that names its mirrors lists every server of the subscription: servers that left it go away here.
-                // An older panel without the list keeps what the phone already knows.
-                val sources = (if (parsed.mirrors.isNotEmpty()) listOf(url) + parsed.mirrors else sub.urls + parsed.mirrors).distinct().take(MAX_SOURCES)
+                val sources = (sub.urls + parsed.mirrors).distinct().take(MAX_SOURCES)
                 return sub.copy(
                     title = parsed.title.ifBlank { sub.title }, nodes = parsed.nodes, lastGoodUrl = url, updatedAt = clock(),
                     urls = sources,
