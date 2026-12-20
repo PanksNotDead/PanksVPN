@@ -5,6 +5,7 @@
     <string name="ping">Пинг</string>
     <string name="channel_expiry">Окончание подписки</string>
     <string name="expiry_title">Подписка скоро закончится</string>
+    <string name="widget_description">Включение и выключение VPN одним нажатием</string>
     <string name="disconnect">Отключить</string>
     <string name="status_connecting">Подключение…</string>
     <string name="status_connecting_to">Подключение к «%1$s»</string>

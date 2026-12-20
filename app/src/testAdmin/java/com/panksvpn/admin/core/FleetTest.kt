@@ -198,3 +198,82 @@ class FleetTest {
         assertEquals(123, back.servers[0].paidUntil)
     }
 }
+
+class LimitAndExitTest {
+    private val a = FakePanel("a.com"); private val b = FakePanel("b.com")
+    private val panels = listOf(a, b)
+    private val servers = panels.mapIndexed { i, p -> Server("$i", "S$i", "https://${p.domain}:2053/x", "t", "https://${p.domain}:2096/s/") }
+    private fun fleet(list: List<Server> = servers) = Fleet(list) { PanelApi(panels[it.id.toInt()]) }
+    private fun load() = servers.associateWith { PanelApi(panels[it.id.toInt()]).clients() }
+
+    @Test fun theLimitReachesEveryPanelAndADepletedPersonStaysOffUntilTheReset() {
+        val u = fleet().newUser("ann", 0, "").copy(limitGb = 50, resetDay = 24)
+        fleet().sync(listOf(u))
+        panels.forEach { assertEquals(50 * GIB, it.clients.getValue("ann").getLong("totalGB")) }
+        // Panel a switched ann off for using up the limit; that is newer than anything else.
+        a.clock = 99
+        a.clients.getValue("ann").put("enable", false).put("updatedAt", 99L).put("traffic", JSONObject().put("up", 10L).put("down", 51 * GIB))
+        val users = fleet().users(load())
+        assertTrue("the administrator did not switch ann off", users.single().enable)
+        assertEquals(setOf("0"), users.single().overLimit())
+        assertEquals(50, users.single().limitGb)
+        assertEquals("nothing to repair", 0, fleet().sync(users).changed)
+        assertFalse("still off on the depleted panel", a.clients.getValue("ann").getBoolean("enable"))
+        assertTrue("still on elsewhere", b.clients.getValue("ann").getBoolean("enable"))
+        // A bigger limit lets her back in.
+        fleet().sync(listOf(users.single().copy(limitGb = 100)))
+        assertTrue(a.clients.getValue("ann").getBoolean("enable")); assertEquals(100 * GIB, a.clients.getValue("ann").getLong("totalGB"))
+    }
+
+    @Test fun theAdministratorsSwitchStillWins() {
+        val u = fleet().newUser("bob", 0, "").copy(limitGb = 1)
+        fleet().sync(listOf(u))
+        fleet().sync(listOf(u.copy(enable = false)))
+        panels.forEach { assertFalse(it.clients.getValue("bob").getBoolean("enable")) }
+        assertFalse(fleet().users(load()).single().enable)
+    }
+
+    @Test fun theExitAndTunnelAddressesSurviveSaving() {
+        val state = AdminState(servers.mapIndexed { i, s -> if (i == 0) s.copy(ruIp = "10.77.77.2") else s }, exit = RuExit("5.5.5.5", 2222, "root", "SHA256:x", "pub=", 51000))
+        val back = AdminCodec.decode(AdminCodec.encode(state))
+        assertEquals(state.exit, back.exit); assertEquals(listOf("10.77.77.2", ""), back.servers.map { it.ruIp })
+        assertEquals("10.77.77.3", back.nextRuIp())
+        assertNull(AdminCodec.decode(AdminCodec.encode(AdminState())).exit)
+        assertEquals("10.77.77.2", AdminState().nextRuIp())
+    }
+}
+
+class BackupTest {
+    @Test fun roundTripAndWrongPassword() {
+        val text = "{\"servers\":[{\"token\":\"секрет\"}]}"
+        val data = Backup.encrypt(text, "correct horse", iterations = 20_000)
+        assertFalse(String(data, Charsets.ISO_8859_1).contains("секрет"))
+        assertEquals(text, Backup.decrypt(data, "correct horse"))
+        assertTrue(runCatching { Backup.decrypt(data, "wrong password") }.exceptionOrNull() is Backup.WrongPassword)
+        val broken = data.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+        assertTrue(runCatching { Backup.decrypt(broken, "correct horse") }.exceptionOrNull() is Backup.WrongPassword)
+        assertTrue(runCatching { Backup.decrypt("hello".toByteArray(), "correct horse") }.exceptionOrNull() is Backup.WrongPassword)
+        assertTrue(runCatching { Backup.encrypt(text, "short") }.isFailure)
+        assertFalse("a new salt every time", Backup.encrypt(text, "correct horse", 20_000).contentEquals(data))
+    }
+}
+
+class TrafficHistoryTest {
+    @Test fun countersThatStartOverDoNotLoseOrInventTraffic() {
+        val h = TrafficHistory(); val d1 = java.time.LocalDate.of(2026, 12, 1); val d2 = d1.plusDays(1)
+        h.record(d1, "s:1", 1_000)      // starting point only
+        h.record(d1, "s:1", 1_500)
+        h.record(d2, "s:1", 2_500)
+        h.record(d2, "s:1", 300)        // reboot: the counter started over
+        assertEquals(listOf(500L, 1_300L), h.series("s:1", d2, 2).map { it.second })
+        h.record(d2, TrafficHistory.user("ann", "1"), 10); h.record(d2, TrafficHistory.user("ann", "1"), 30)
+        h.record(d2, TrafficHistory.user("ann", "2"), 5); h.record(d2, TrafficHistory.user("ann", "2"), 105)
+        h.record(d2, TrafficHistory.user("anna", "1"), 0); h.record(d2, TrafficHistory.user("anna", "1"), 7)
+        assertEquals(120L, h.seriesOf(TrafficHistory.userPrefix("ann"), d2, 1).single().second)
+        val back = TrafficHistory.decode(h.encode())
+        assertEquals(h.series("s:1", d2, 3), back.series("s:1", d2, 3))
+        back.record(d2, "s:1", 400); assertEquals(1_400L, back.series("s:1", d2, 1).single().second)
+        back.trim(d2.plusDays(100)); assertEquals(0L, back.series("s:1", d2, 1).single().second)
+        assertEquals(0L, TrafficHistory.decode("not json").series("s:1", d2, 1).single().second)
+    }
+}

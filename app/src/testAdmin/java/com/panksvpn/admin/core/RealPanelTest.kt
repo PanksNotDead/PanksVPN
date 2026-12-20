@@ -52,7 +52,7 @@ class RealPanelTest {
 
         val fleet = Fleet(listOf(server)) { api }
         val soon = System.currentTimeMillis() + 5 * 86_400_000L
-        val people = listOf(fleet.newUser("Иван", 0, "семья", resetDay = 24), fleet.newUser("bob_1", soon, "друзья"))
+        val people = listOf(fleet.newUser("Иван", 0, "семья", resetDay = 24).copy(limitGb = 40), fleet.newUser("bob_1", soon, "друзья"))
         assertEquals(emptyList<String>(), fleet.sync(people).problems)
         val seen = fleet.users(mapOf(server to api.clients()))
         assertEquals(setOf("Иван", "bob_1"), seen.mapTo(HashSet()) { it.email })
@@ -74,6 +74,8 @@ class RealPanelTest {
         assertEquals("the connection name is the server, not the person", "🇫🇮 Тест", java.net.URLDecoder.decode(vless.substringAfter('#'), "UTF-8"))
         assertEquals("🇫🇮 Тест (БС)", java.net.URLDecoder.decode(wdtt.substringAfter("name=").substringBefore('&'), "UTF-8"))
         assertEquals(24, api.clients().first { it.email == "Иван" }.resetDay)
+        assertEquals("the limit reaches the panel", 40 * GIB, api.clients().first { it.email == "Иван" }.limit)
+        assertEquals(40, fleet.users(mapOf(server to api.clients())).first { it.email == "Иван" }.limitGb)
         assertFalse("the naming template is already set", api.setNaming(Countries.label(server), 24))
         File(System.getenv("PANKS_LINK_FILE")).writeText(vless)
         assertFalse("the same rules do not restart the panel", api.setRouting(RoutingPresets.RUSSIA))

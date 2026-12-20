@@ -23,7 +23,12 @@ data class PanelClient(
     val email: String, val uuid: String, val subId: String, val expiry: Long, val enable: Boolean,
     val group: String, val updatedAt: Long, val used: Long,
     val comment: String = "", val resetDay: Int = 0,
-)
+    /** Traffic allowed until the next reset, in bytes; 0 for no limit. The panel switches the person off past it. */
+    val limit: Long = 0,
+) {
+    /** Switched off by the panel for using up the limit, not by the administrator. */
+    val depleted: Boolean get() = !enable && limit > 0 && used >= limit
+}
 
 class ExternalLink(val kind: String, val value: String, val remark: String, val raw: JSONObject)
 
@@ -61,7 +66,7 @@ class PanelApi(private val http: PanelHttp) {
         val t = c.optJSONObject("traffic")
         PanelClient(c.optString("email"), c.optString("uuid"), c.optString("subId"), c.optLong("expiryTime"), c.optBoolean("enable", true),
             c.optString("group"), c.optLong("updatedAt"), (t?.optLong("up") ?: 0) + (t?.optLong("down") ?: 0),
-            c.optString("comment"), if (c.optString("trafficReset") == "monthly") c.optInt("trafficResetDay", 0) else 0)
+            c.optString("comment"), if (c.optString("trafficReset") == "monthly") c.optInt("trafficResetDay", 0) else 0, c.optLong("totalGB"))
     }
 
     fun vlessInbounds(): List<Pair<Int, Boolean>> = objects(get("/inbounds/list") as? JSONArray)
@@ -76,13 +81,13 @@ class PanelApi(private val http: PanelHttp) {
         if (inbounds.isEmpty()) throw PanelException("На сервере нет включённого подключения VLESS")
         post("/clients/add", JSONObject().put("inboundIds", JSONArray(inbounds.map { it.first })).put("client", JSONObject()
             .put("id", client.uuid).put("email", client.email).put("subId", client.subId).put("expiryTime", client.expiry).put("enable", client.enable)
-            .put("group", client.group).put("flow", if (inbounds.all { it.second }) "xtls-rprx-vision" else "").put("totalGB", 0).put("limitIp", 0)
+            .put("group", client.group).put("flow", if (inbounds.all { it.second }) "xtls-rprx-vision" else "").put("totalGB", client.limit).put("limitIp", 0)
             .put("comment", client.comment).put("trafficReset", reset(client.resetDay)).put("trafficResetDay", client.resetDay.coerceAtLeast(1))))
     }
 
     fun update(client: PanelClient) {
         post("/clients/update/${enc(client.email)}", JSONObject().put("email", client.email).put("expiryTime", client.expiry)
-            .put("enable", client.enable).put("group", client.group).put("comment", client.comment)
+            .put("enable", client.enable).put("group", client.group).put("comment", client.comment).put("totalGB", client.limit)
             .put("trafficReset", reset(client.resetDay)).put("trafficResetDay", client.resetDay.coerceAtLeast(1)))
     }
 

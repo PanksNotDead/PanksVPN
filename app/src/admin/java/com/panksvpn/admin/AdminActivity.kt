@@ -9,7 +9,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.text.format.Formatter
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import com.panksvpn.admin.core.Backup
+import com.panksvpn.admin.core.RuExit
+import com.panksvpn.admin.core.TrafficHistory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -124,26 +130,72 @@ import com.panksvpn.ui.PanksTheme
 import com.panksvpn.ui.Violet
 import com.panksvpn.ui.Warn
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.wdtt.plus.BuildConfig
 import java.text.DateFormat
 import java.util.Date
 
-class AdminActivity : ComponentActivity() {
+class AdminActivity : FragmentActivity() {
+    private val locked = mutableStateOf(false)
+    private var leftAt = 0L
+    private var prompting = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keys and passwords of servers are shown here: keep them out of screenshots of the recent apps list.
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
-        setContent { PanksTheme { AdminApp() } }
+        locked.value = AdminPrefs.lock(this) && savedInstanceState?.getBoolean("unlocked") != true
+        runCatching { Alerts.schedule(this) }
+        setContent { PanksTheme { if (locked.value) LockScreen(::unlock) else AdminApp(::askToLock) } }
     }
+
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putBoolean("unlocked", !locked.value) }
+
+    override fun onStart() {
+        super.onStart()
+        // Back after more than half a minute away: lock again.
+        if (AdminPrefs.lock(this) && leftAt > 0 && System.currentTimeMillis() - leftAt > 30_000) locked.value = true
+        leftAt = 0
+        if (locked.value) unlock()
+    }
+
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations) leftAt = System.currentTimeMillis() }
+
+    private fun unlock() = authenticate("Подтвердите, что это вы") { locked.value = false }
+
+    /** Turning the lock on is confirmed the same way it will be opened, so it cannot lock the person out. */
+    private fun askToLock(on: Boolean, done: (String) -> Unit) {
+        if (!on) { authenticate("Выключить блокировку") { AdminPrefs.setLock(this, false); done("Блокировка выключена") }; return }
+        if (BiometricManager.from(this).canAuthenticate(AUTHENTICATORS) != BiometricManager.BIOMETRIC_SUCCESS) {
+            done("Сначала включите блокировку экрана телефона (отпечаток или PIN-код)"); return
+        }
+        authenticate("Включить блокировку") { AdminPrefs.setLock(this, true); done("Приложение будет открываться по отпечатку или PIN-коду") }
+    }
+
+    private fun authenticate(title: String, onSuccess: () -> Unit) {
+        if (prompting) return
+        if (BiometricManager.from(this).canAuthenticate(AUTHENTICATORS) != BiometricManager.BIOMETRIC_SUCCESS) {
+            // The phone lost its screen lock: the app cannot ask, so it does not stay locked forever.
+            onSuccess(); return
+        }
+        prompting = true
+        BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { prompting = false; onSuccess() }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { prompting = false }
+        }).authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("PanksVPN Admin").setSubtitle(title).setAllowedAuthenticators(AUTHENTICATORS).build())
+    }
+
+    private companion object { const val AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL }
 }
 
 private enum class Page { SERVERS, USERS, INSTALL, EXISTING }
 
 @Composable
-private fun AdminApp() {
+private fun AdminApp(onLock: (Boolean, (String) -> Unit) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val repo = remember { AdminRepository.get(context) }
     val scope = rememberCoroutineScope()
@@ -157,6 +209,11 @@ private fun AdminApp() {
     var installing by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var report by remember { mutableStateOf<List<String>>(emptyList()) }
     var keyQuestion by remember { mutableStateOf<Pair<UnknownHostKey, (String) -> Unit>?>(null) }
+    var lockOn by remember { mutableStateOf(AdminPrefs.lock(context)) }
+    var alertsOn by remember { mutableStateOf(AdminPrefs.alerts(context)) }
+    var backupAsk by remember { mutableStateOf("") }
+    var backupPassword by remember { mutableStateOf("") }
+    var restoreData by remember { mutableStateOf<ByteArray?>(null) }
 
     fun say(text: String) { scope.launch { snackbar.showSnackbar(text) } }
     /** One operation at a time: two parallel changes of the same servers would undo each other. */
@@ -189,6 +246,19 @@ private fun AdminApp() {
         }
     }
 
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val password = backupPassword; backupPassword = ""
+        if (uri != null) work("Резервная копия", "Копия сохранена. Храните файл и пароль отдельно") {
+            val data = repo.exportBackup(password)
+            withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(data) } }
+        }
+    }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val data = runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readNBytesCompat(5_000_001) } }.getOrNull()
+            if (data == null || data.size > 5_000_000) say("Файл не подошёл") else { restoreData = data; backupAsk = "restore" }
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Reminders to pay for servers come as notifications.
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -213,6 +283,18 @@ private fun AdminApp() {
                 if (!form && state.servers.isNotEmpty()) IconButton({ work("Синхронизация", "Все серверы одинаковы") { repo.syncAll() } }, enabled = busy.isEmpty()) {
                     Icon(Icons.Filled.Sync, "Синхронизировать")
                 }
+                if (!form) Box {
+                    var more by remember { mutableStateOf(false) }
+                    IconButton({ more = true }, Modifier.testTag("more")) { Icon(Icons.Filled.MoreVert, "Ещё") }
+                    DropdownMenu(more, { more = false }) {
+                        DropdownMenuItem({ Text("Сохранить резервную копию") }, { more = false; backupAsk = "save" }, enabled = busy.isEmpty() && state.servers.isNotEmpty())
+                        DropdownMenuItem({ Text("Восстановить из копии") }, { more = false; openBackup.launch(arrayOf("*/*")) }, enabled = busy.isEmpty())
+                        DropdownMenuItem({ Text("Вход по отпечатку или PIN") }, { more = false; onLock(!lockOn) { message -> lockOn = AdminPrefs.lock(context); say(message) } },
+                            trailingIcon = { Checkbox(lockOn, null) })
+                        DropdownMenuItem({ Text("Уведомлять о проблемах серверов") }, { more = false; alertsOn = !alertsOn; AdminPrefs.setAlerts(context, alertsOn) },
+                            trailingIcon = { Checkbox(alertsOn, null) })
+                    }
+                }
             }
             if (busy.isNotEmpty() && installing == null) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -234,9 +316,21 @@ private fun AdminApp() {
                 onUpdate = { s, password -> withKey("Обновление панели", "Панель обновлена", s.hostKey) { key -> repo.updatePanel(s, password, key) { p, t -> installing = p to t }; repo.rememberKey(s, key) } },
                 onRemove = { s -> work("Удаление", "Сервер убран из приложения") { repo.removeServer(s.id) } },
                 onPaid = { s, until -> scope.launch { runCatching { repo.setPaid(s.id, until) } } },
-                onEdit = { s, name, country, day -> work("Сохранение сервера", "Сохранено. Клиенты увидят новое название после обновления подписки") { repo.editServer(s.id, name, country, day) } })
+                onEdit = { s, name, country, day -> work("Сохранение сервера", "Сохранено. Клиенты увидят новое название после обновления подписки") { repo.editServer(s.id, name, country, day) } },
+                exit = state.exit,
+                onExitInstall = { host, port, user, password ->
+                    withKey("Установка РФ-сервера", "РФ-сервер готов. Подключите к нему серверы в их меню", state.exit?.takeIf { it.host == host }?.hostKey.orEmpty()) { key ->
+                        repo.installExit(host, port, user, password, key) { p, t -> installing = p to t }
+                    }
+                },
+                onExitForget = { scope.launch { repo.forgetExit() } },
+                onExit = { s, link, password, exitPassword ->
+                    if (link) withKey("Подключение к РФ-выходу", "Русские сайты через WDTT пойдут через РФ-сервер", s.hostKey) { key -> repo.linkExit(s, password, key, exitPassword) { p, t -> installing = p to t } }
+                    else withKey("Отключение РФ-выхода", "Русские сайты снова выходят с сервера", s.hostKey) { key -> repo.unlinkExit(s, password, key, exitPassword) { p, t -> installing = p to t } }
+                },
+                onReplace = { old, new, remove -> work("Замена сервера", "«${new.name}» заменил «${old.name}»") { repo.replaceServer(old.id, new.id, remove) } })
             Page.USERS -> UsersPage(modifier, users, state.servers, live, busy.isEmpty(),
-                onAdd = { names, expiry, group, access, day -> work("Создание пользователей", "Готово") { repo.addUsers(names, expiry, group, access, day) } },
+                onAdd = { names, expiry, group, access, day, limit -> work("Создание пользователей", "Готово") { repo.addUsers(names, expiry, group, access, day, limit) } },
                 onExtend = { emails -> work("Продление", "Продлено на месяц") { repo.extendGroup(emails) } },
                 onChange = { u -> work("Сохранение", "Сохранено") { repo.change(listOf(u)) } },
                 onDelete = { u -> work("Удаление", "Пользователь удалён") { repo.deleteUser(u.email) } },
@@ -260,6 +354,18 @@ private fun AdminApp() {
             }
         })
     }
+    if (backupAsk.isNotEmpty()) BackupPasswordDialog(backupAsk == "save", { backupAsk = ""; restoreData = null }) { password ->
+        if (backupAsk == "save") {
+            backupAsk = ""; backupPassword = password
+            saveBackup.launch("panksvpn-admin-${java.time.LocalDate.now()}.panksbackup")
+        } else {
+            val data = restoreData; backupAsk = ""; restoreData = null
+            if (data != null) work("Восстановление", null) {
+                val count = try { repo.importBackup(data, password) } catch (e: Backup.WrongPassword) { throw PanelException(e.message.orEmpty()) }
+                say("Восстановлено серверов: $count")
+            }
+        }
+    }
     keyQuestion?.let { (key, next) ->
         AlertDialog({ keyQuestion = null }, title = { Text(if (key.changed) "Ключ сервера изменился" else "Это ваш сервер?") }, text = {
             Text((if (key.changed) "Так бывает после переустановки системы. Если вы её не переустанавливали, не продолжайте: пароль может получить чужой сервер.\n\n"
@@ -275,14 +381,14 @@ private fun AdminApp() {
 private object PanelPause : CancellationException("host key question") { private fun readResolve(): Any = PanelPause }
 
 @Composable
-private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+internal fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp)) { Column(Modifier.padding(18.dp), content = content) }
 
 @Composable
-private fun Hint(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall)
+internal fun Hint(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall)
 
 @Composable
-private fun Field(label: String, value: String, modifier: Modifier = Modifier, secret: Boolean = false, number: Boolean = false, hint: String? = null, onChange: (String) -> Unit) =
+internal fun Field(label: String, value: String, modifier: Modifier = Modifier, secret: Boolean = false, number: Boolean = false, hint: String? = null, onChange: (String) -> Unit) =
     OutlinedTextField(value, onChange, modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(16.dp),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None, supportingText = hint?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = when { secret -> KeyboardType.Password; number -> KeyboardType.Number; else -> KeyboardType.Uri }))
@@ -293,9 +399,13 @@ private fun ServersPage(
     onInstall: () -> Unit, onExisting: () -> Unit,
     onRestart: (Server, Boolean) -> Unit, onUpdate: (Server, String) -> Unit, onRemove: (Server) -> Unit,
     onEdit: (Server, String, String, Int) -> Unit = { _, _, _, _ -> }, onPaid: (Server, Long) -> Unit = { _, _ -> },
+    exit: RuExit? = null, onExitInstall: (String, Int, String, String) -> Unit = { _, _, _, _ -> }, onExitForget: () -> Unit = {},
+    onExit: (Server, Boolean, String, String) -> Unit = { _, _, _, _ -> }, onReplace: (Server, Server, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     var editRouting by remember { mutableStateOf(false) }
+    var installExit by remember { mutableStateOf(false) }
+    if (installExit) ExitInstallDialog(exit, { installExit = false }) { h, p, u, pw -> installExit = false; onExitInstall(h, p, u, pw) }
     var showOnline by remember { mutableStateOf(false) }
     if (showOnline) AlertDialog({ showOnline = false }, title = { Text("Сейчас в сети") }, text = {
         val rows = servers.flatMap { s -> live[s.id]?.status?.online.orEmpty().map { it to Countries.label(s) } }.groupBy({ it.first }, { it.second }).toSortedMap()
@@ -315,7 +425,8 @@ private fun ServersPage(
             }
         }
         item { UpdateCard() }
-        items(servers, key = { it.id }) { ServerCard(it, live[it.id], idle, onRestart, onUpdate, onRemove, onEdit, onPaid) }
+        items(servers, key = { it.id }) { ServerCard(it, live[it.id], idle, onRestart, onUpdate, onRemove, onEdit, onPaid, ServerExtra(exit, servers.filter { s -> s.id != it.id }, onExit, onReplace)) }
+        if (servers.isNotEmpty()) item { ExitCard(exit, servers.count { it.ruIp.isNotEmpty() }, idle, { installExit = true }, onExitForget) }
         if (servers.isNotEmpty()) item {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -406,7 +517,8 @@ private fun EditServerDialog(server: Server, onClose: () -> Unit, onSave: (Strin
 
 /** Which protocols and servers a person may use, and when their traffic starts over. */
 @Composable
-private fun AccessFields(access: Access, resetDay: Int, servers: List<Server>, onAccess: (Access) -> Unit, onResetDay: (Int) -> Unit) {
+private fun AccessFields(access: Access, resetDay: Int, servers: List<Server>, onAccess: (Access) -> Unit, onResetDay: (Int) -> Unit,
+    limitGb: Int = 0, onLimit: (Int) -> Unit = {}) {
     Text("Подключения", style = MaterialTheme.typography.titleSmall)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Protocols.entries.forEach { p -> FilterChip(access.protocols == p, { onAccess(access.copy(protocols = p)) }, { Text(p.title) }) }
@@ -420,12 +532,20 @@ private fun AccessFields(access: Access, resetDay: Int, servers: List<Server>, o
         }
     }
     ResetDayField(resetDay, "Сброс трафика пользователя", onResetDay)
+    var limitText by remember { mutableStateOf(if (limitGb > 0) limitGb.toString() else "") }
+    Field("Лимит трафика в месяц, ГБ", limitText, Modifier.testTag("limit"), number = true,
+        hint = when {
+            limitGb <= 0 -> "Пусто — без лимита. Считается на каждом сервере отдельно, по трафику VLESS"
+            resetDay == 0 -> "Без дня сброса лимит не обнулится: после ${limitGb} ГБ доступ выключится до продления лимита"
+            else -> "После ${limitGb} ГБ на сервере доступ к нему выключится до ${resetDay}-го числа"
+        }) { t -> limitText = t.filter(Char::isDigit).take(5); onLimit(limitText.toIntOrNull() ?: 0) }
 }
 
 @Composable
 private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (Server, Boolean) -> Unit, onUpdate: (Server, String) -> Unit, onRemove: (Server) -> Unit,
-    onEdit: (Server, String, String, Int) -> Unit, onPaid: (Server, Long) -> Unit = { _, _ -> }) {
+    onEdit: (Server, String, String, Int) -> Unit, onPaid: (Server, Long) -> Unit = { _, _ -> }, extra: ServerExtra = ServerExtra()) {
     val context = LocalContext.current
+    val history by remember { AdminRepository.get(context).history }.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
     var details by remember { mutableStateOf(false) }
@@ -445,6 +565,11 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
                     DropdownMenuItem({ Text("Изменить сервер") }, { menu = false; dialog = "edit" }, enabled = idle)
                     DropdownMenuItem({ Text("Панель 3x-ui: вход") }, { menu = false; dialog = "panel" })
                     if (server.sshHost.isNotBlank()) DropdownMenuItem({ Text("Обновить панель") }, { menu = false; dialog = "update" }, enabled = idle)
+                    if (server.sshHost.isNotBlank() && extra.exit?.ready == true) {
+                        if (server.ruIp.isEmpty()) DropdownMenuItem({ Text("Русские сайты через РФ-выход") }, { menu = false; dialog = "link" }, enabled = idle)
+                        else DropdownMenuItem({ Text("Русские сайты напрямую") }, { menu = false; dialog = "unlink" }, enabled = idle)
+                    }
+                    DropdownMenuItem({ Text("Заменить на другой сервер…") }, { menu = false; dialog = "replace" }, enabled = idle)
                     DropdownMenuItem({ Text("Перезапустить VPN (Xray)") }, { menu = false; onRestart(server, false) }, enabled = idle)
                     DropdownMenuItem({ Text("Перезапустить панель") }, { menu = false; onRestart(server, true) }, enabled = idle)
                     DropdownMenuItem({ Text("Убрать из приложения", color = MaterialTheme.colorScheme.error) }, { menu = false; dialog = "remove" }, enabled = idle)
@@ -460,6 +585,8 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
                     if (server.pendingCert.isNotEmpty()) "настройка не закончена, нажмите «Синхронизировать»" else null)
                 Text(if (problems.isEmpty()) "Работает · " + (if (status.wdttInstalled) "VLESS и WDTT" else "VLESS") else problems.joinToString(" · "),
                     color = if (problems.isEmpty()) Good else Warn, style = MaterialTheme.typography.bodyMedium)
+                if (status.disk >= Alerts.DISK_FULL) Text("Диск заполнен на ${status.disk}%", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (server.ruIp.isNotEmpty()) Hint("Русские сайты через WDTT выходят через РФ-сервер")
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
                     Metric("В сети", "${status.online.size}")
                     Metric("Трафик", Formatter.formatShortFileSize(context, status.vpnUp + status.vpnDown))
@@ -470,6 +597,8 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
                     Hint("Сейчас ↓ ${Formatter.formatShortFileSize(context, status.down)}/с  ↑ ${Formatter.formatShortFileSize(context, status.up)}/с · работает ${uptime(status.uptime)}")
                     Hint("Трафик с последнего сброса: ↓ ${Formatter.formatShortFileSize(context, status.vpnDown)}  ↑ ${Formatter.formatShortFileSize(context, status.vpnUp)}" +
                         (if (server.resetDay > 0) " · сброс ${server.resetDay}-го" else ""), Modifier.testTag("server-traffic"))
+                    Hint("Трафик сервера по дням (VLESS и WDTT вместе)", Modifier.padding(top = 8.dp))
+                    TrafficChart(remember(history, server.id) { history.series(TrafficHistory.server(server.id), java.time.LocalDate.now()) })
                 }
                 TextButton({ details = !details }, contentPadding = PaddingValues(0.dp)) { Text(if (details) "Скрыть подробности" else "Подробнее") }
             }
@@ -517,6 +646,8 @@ private fun ServerCard(server: Server, live: Live?, idle: Boolean, onRestart: (S
             }, confirmButton = { Button({ dialog = ""; onUpdate(server, password) }, enabled = password.isNotEmpty()) { Text("Обновить") } }, dismissButton = { TextButton({ dialog = "" }) { Text("Отмена") } })
         }
         "edit" -> EditServerDialog(server, { dialog = "" }) { name, country, day -> dialog = ""; onEdit(server, name, country, day) }
+        "link", "unlink" -> extra.exit?.let { exit -> ExitLinkDialog(server, exit, dialog == "link", { dialog = "" }) { p, e -> val link = dialog == "link"; dialog = ""; extra.onExit(server, link, p, e) } }
+        "replace" -> ReplaceDialog(server, extra.others, { dialog = "" }) { target, remove -> dialog = ""; extra.onReplace(server, target, remove) }
         "remove" -> AlertDialog({ dialog = "" }, title = { Text("Убрать «${server.name}»?") }, text = { Text("Сам сервер продолжит работать, но приложение забудет его и ключ управления. Чтобы он исчез из подписок, нажмите потом «Синхронизировать».") },
             confirmButton = { Button({ dialog = ""; onRemove(server) }) { Text("Убрать") } }, dismissButton = { TextButton({ dialog = "" }) { Text("Отмена") } })
     }
@@ -537,7 +668,7 @@ private fun copy(context: android.content.Context, text: String, secret: Boolean
 @Composable
 private fun UsersPage(
     modifier: Modifier, users: List<User>, servers: List<Server>, live: Map<String, Live>, idle: Boolean,
-    onAdd: (List<String>, Long, String, Access, Int) -> Unit, onExtend: (Set<String>) -> Unit, onChange: (User) -> Unit, onDelete: (User) -> Unit,
+    onAdd: (List<String>, Long, String, Access, Int, Int) -> Unit, onExtend: (Set<String>) -> Unit, onChange: (User) -> Unit, onDelete: (User) -> Unit,
     onChangeMany: (List<User>, String) -> Unit = { _, _ -> }, onDeleteMany: (Set<String>) -> Unit = {},
 ) {
     var groupDate by remember { mutableStateOf(false) }
@@ -598,7 +729,7 @@ private fun UsersPage(
             }
         }
     }
-    if (adding) AddUsers(groups, servers, { adding = false }) { names, expiry, g, access, day -> adding = false; onAdd(names, expiry, g, access, day) }
+    if (adding) AddUsers(groups, servers, { adding = false }) { names, expiry, g, access, day, limit -> adding = false; onAdd(names, expiry, g, access, day, limit) }
     if (extending) {
         val timed = shown.filter { it.expiry > 0 }
         AlertDialog({ extending = false }, title = { Text("Продлить на месяц?") }, text = { Text(if (timed.isEmpty()) "В группе у всех бессрочный доступ, продлевать нечего." else "Срок увеличится на один месяц у ${timed.size} из ${shown.size}. День продления сохраняется: если доступ заканчивался 24-го, он и дальше будет заканчиваться 24-го. Закончившиеся доступы снова включатся. Бессрочные не изменятся.") },
@@ -622,13 +753,13 @@ private fun term(u: User, now: Long): String = listOfNotNull(
     u.group.ifBlank { null }).joinToString(" · ")
 
 @Composable
-private fun Section(title: String) = Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+internal fun Section(title: String) = Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
 
 @Composable
 private fun SmallAction(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
     OutlinedButton(onClick, modifier, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
-private fun shortDate(ms: Long): String = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(ms))
+internal fun shortDate(ms: Long): String = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(ms))
 
 /** Picks a day; the access lasts through its end. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -644,8 +775,9 @@ private fun DatePick(current: Long, onClose: () -> Unit, onPick: (Long) -> Unit)
 }
 
 @Composable
-private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () -> Unit, onDone: (List<String>, Long, String, Access, Int) -> Unit) {
+private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () -> Unit, onDone: (List<String>, Long, String, Access, Int, Int) -> Unit) {
     var access by remember { mutableStateOf(Access()) }
+    var limit by remember { mutableStateOf(0) }
     var day by remember { mutableStateOf(0) }
     var text by rememberSaveable { mutableStateOf("") }
     var group by rememberSaveable { mutableStateOf("") }
@@ -666,12 +798,12 @@ private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () ->
                 FilterChip(months == -1, { picking = true }, { Text(if (months == -1 && until > 0) "До " + shortDate(until) else "Своя дата…") })
             }
             if (months == -1 && until > 0) Hint("Доступ до конца ${shortDate(until)}. Дальше «Продлить на месяц» сохраняет этот день: каждое ${java.time.Instant.ofEpochMilli(until).atZone(java.time.ZoneId.systemDefault()).dayOfMonth}-е число.")
-            AccessFields(access, day, servers, { access = it }, { day = it })
+            AccessFields(access, day, servers, { access = it }, { day = it }, limit, { limit = it })
         }
     }, confirmButton = {
         Button({
             val expiry = if (months == -1) until else Fleet.monthsFromNow(months, System.currentTimeMillis())
-            onDone(names, expiry, group.trim(), access, day)
+            onDone(names, expiry, group.trim(), access, day, limit)
         }, enabled = names.isNotEmpty() && bad == null && (months != -1 || until > 0)) { Text(if (names.size > 1) "Добавить: ${names.size}" else "Добавить") }
     }, dismissButton = { TextButton(onClose) { Text("Отмена") } })
 }
@@ -679,6 +811,7 @@ private fun AddUsers(groups: List<String>, servers: List<Server>, onClose: () ->
 @Composable
 private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose: () -> Unit, onExtend: (Set<String>) -> Unit, onChange: (User) -> Unit, onDelete: (User) -> Unit) {
     val context = LocalContext.current
+    val history by remember { AdminRepository.get(context).history }.collectAsStateWithLifecycle()
     val share = Fleet.shareText(user, servers)
     var qr by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
@@ -688,9 +821,10 @@ private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose
     if (access) {
         var a by remember { mutableStateOf(user.access) }
         var day by remember { mutableStateOf(user.resetDay) }
+        var limit by remember { mutableStateOf(user.limitGb) }
         AlertDialog({ access = false }, title = { Text(user.email) }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { AccessFields(a, day, servers, { a = it }, { day = it }) }
-        }, confirmButton = { Button({ access = false; onClose(); onChange(user.copy(access = a, resetDay = day)) }) { Text("Сохранить") } },
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) { AccessFields(a, day, servers, { a = it }, { day = it }, limit, { limit = it }) }
+        }, confirmButton = { Button({ access = false; onClose(); onChange(user.copy(access = a, resetDay = day, limitGb = limit)) }) { Text("Сохранить") } },
             dismissButton = { TextButton({ access = false }) { Text("Отмена") } })
     } else if (delete) AlertDialog({ delete = false }, title = { Text("Удалить «${user.email}»?") }, text = { Text("Доступ пропадёт на всех серверах, включая WDTT. Вернуть эту же ссылку не получится.") },
         confirmButton = { Button({ delete = false; onClose(); onDelete(user) }) { Text("Удалить") } }, dismissButton = { TextButton({ delete = false }) { Text("Отмена") } })
@@ -699,7 +833,10 @@ private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(term(user, now), color = if (!user.enable || user.expired(now)) MaterialTheme.colorScheme.error else Good, fontWeight = FontWeight.Medium)
             Hint("Трафик: ${Formatter.formatShortFileSize(context, user.used)}" + servers.filter { it.id in user.servers && (user.usage[it.id] ?: 0) > 0 }
-                .joinToString("") { s -> "\n· ${Countries.label(s)}: ${Formatter.formatShortFileSize(context, user.usage[s.id] ?: 0)}" })
+                .joinToString("") { s -> "\n· ${Countries.label(s)}: ${Formatter.formatShortFileSize(context, user.usage[s.id] ?: 0)}" } +
+                (if (user.limitGb > 0) "\nЛимит: ${user.limitGb} ГБ в месяц на сервер" + user.overLimit().let { over -> if (over.isEmpty()) "" else " · исчерпан: " + servers.filter { it.id in over }.joinToString(", ") { it.name } } else ""))
+            Section("Трафик по дням")
+            TrafficChart(remember(history, user.email) { history.seriesOf(TrafficHistory.userPrefix(user.email), java.time.LocalDate.now()) })
             Section("Подписка")
             if (share.isEmpty()) Hint("Подписка появится, когда на сервере включены подписки по HTTPS", color = Warn) else {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -719,7 +856,7 @@ private fun UserDialog(user: User, servers: List<Server>, idle: Boolean, onClose
             }
             Section("Доступ")
             Hint(user.access.protocols.title + (if (user.access.domains.isEmpty()) " · все серверы" else " · " + servers.filter { user.access.allows(it) }.joinToString(", ") { Countries.label(it) }) +
-                (if (user.resetDay > 0) " · сброс трафика ${user.resetDay}-го" else ""))
+                (if (user.resetDay > 0) " · сброс трафика ${user.resetDay}-го" else "") + (if (user.limitGb > 0) " · лимит ${user.limitGb} ГБ" else ""))
             SmallAction("Изменить доступ", Modifier.fillMaxWidth(), idle) { access = true }
             HorizontalDivider()
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

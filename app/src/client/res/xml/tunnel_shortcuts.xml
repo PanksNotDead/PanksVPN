@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="tunnel_connect"
+        android:icon="@drawable/ic_shortcut_connect"
+        android:shortcutShortLabel="@string/shortcut_connect"
+        android:shortcutLongLabel="@string/shortcut_connect_long">
+        <intent android:action="com.wdtt.plus.action.CONNECT"
+            android:targetPackage="@string/app_package"
+            android:targetClass="com.panksvpn.client.PanksControlActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="tunnel_disconnect"
+        android:icon="@drawable/ic_shortcut_disconnect"
+        android:shortcutShortLabel="@string/shortcut_disconnect"
+        android:shortcutLongLabel="@string/shortcut_disconnect_long">
+        <intent android:action="com.wdtt.plus.action.DISCONNECT"
+            android:targetPackage="@string/app_package"
+            android:targetClass="com.panksvpn.client.PanksControlActivity" />
+    </shortcut>
+</shortcuts>

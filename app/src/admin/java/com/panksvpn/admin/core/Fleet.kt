@@ -22,6 +22,8 @@ data class Server(
     val resetDay: Int = 0,
     /** Until when the server itself is paid at the hosting company, 0 when unknown. */
     val paidUntil: Long = 0,
+    /** This server's address in the tunnel to the Russian exit; empty when Russian sites leave from here. */
+    val ruIp: String = "",
 ) {
     val domain: String get() = runCatching { URI(panelUrl).host }.getOrNull().orEmpty().lowercase()
     override fun toString() = "Server($name)"
@@ -62,24 +64,51 @@ data class User(
     val resetDay: Int = 0,
     /** Traffic per server id. */
     val usage: Map<String, Long> = emptyMap(),
+    /** Monthly traffic limit on each server in GB, 0 for none. */
+    val limitGb: Int = 0,
 ) {
+    val limitBytes: Long get() = limitGb.toLong() * GIB
+    /** Servers where the person has used up the limit until the next reset. */
+    fun overLimit(): Set<String> = if (limitGb <= 0) emptySet() else usage.filterValues { it >= limitBytes }.keys
     fun expired(now: Long) = expiry in 1..now
 }
 
-data class AdminState(val servers: List<Server> = emptyList(), val deleted: Set<String> = emptySet(), val routing: String = RoutingPresets.RUSSIA)
+const val GIB = 1024L * 1024 * 1024
+
+/**
+ * A server in Russia without a panel: Russian sites opened through WDTT leave from it, so they see a Russian address.
+ * [publicKey] and [port] are its WireGuard endpoint.
+ */
+data class RuExit(val host: String, val sshPort: Int = 22, val sshUser: String = "root", val hostKey: String = "", val publicKey: String = "", val port: Int = 0) {
+    val ready get() = publicKey.isNotEmpty() && port > 0
+}
+
+data class AdminState(
+    val servers: List<Server> = emptyList(), val deleted: Set<String> = emptySet(), val routing: String = RoutingPresets.RUSSIA,
+    val exit: RuExit? = null,
+) {
+    /** The next free address in the tunnel to the Russian exit: .1 is the exit itself. */
+    fun nextRuIp(): String {
+        val used = servers.mapNotNull { it.ruIp.substringAfterLast('.', "").toIntOrNull() }.toSet()
+        return "10.77.77." + (2..254).first { it !in used }
+    }
+}
 
 object AdminCodec {
     fun encode(s: AdminState): String = JSONObject().put("v", 1).put("deleted", JSONArray(s.deleted.sorted())).put("routing", s.routing)
         .put("servers", JSONArray(s.servers.map { x ->
             JSONObject().put("id", x.id).put("name", x.name).put("url", x.panelUrl).put("token", x.token).put("sub", x.subBase)
-                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert).put("country", x.country).put("resetDay", x.resetDay).put("paidUntil", x.paidUntil)
-        })).toString()
+                .put("user", x.username).put("pass", x.password).put("ssh", x.sshHost).put("sshPort", x.sshPort).put("sshUser", x.sshUser).put("key", x.hostKey).put("pending", x.pendingCert).put("country", x.country).put("resetDay", x.resetDay).put("paidUntil", x.paidUntil).put("ruIp", x.ruIp)
+        })).also { root ->
+            s.exit?.let { e -> root.put("exit", JSONObject().put("host", e.host).put("sshPort", e.sshPort).put("sshUser", e.sshUser).put("key", e.hostKey).put("publicKey", e.publicKey).put("port", e.port)) }
+        }.toString()
 
     fun decode(text: String): AdminState = JSONObject(text).let { root ->
         AdminState(PanelApi.objects(root.optJSONArray("servers")).map { x ->
             Server(x.getString("id"), x.optString("name"), x.getString("url"), x.getString("token"), x.optString("sub"), x.optString("user"), x.optString("pass"),
-                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"), x.optString("country"), x.optInt("resetDay"), x.optLong("paidUntil"))
-        }, PanelApi.strings(root.optJSONArray("deleted")).toSet(), if (root.has("routing")) root.optString("routing") else RoutingPresets.RUSSIA)
+                x.optString("ssh"), x.optInt("sshPort", 22), x.optString("sshUser"), x.optString("key"), x.optString("pending"), x.optString("country"), x.optInt("resetDay"), x.optLong("paidUntil"), x.optString("ruIp"))
+        }, PanelApi.strings(root.optJSONArray("deleted")).toSet(), if (root.has("routing")) root.optString("routing") else RoutingPresets.RUSSIA,
+            root.optJSONObject("exit")?.let { e -> RuExit(e.getString("host"), e.optInt("sshPort", 22), e.optString("sshUser", "root"), e.optString("key"), e.optString("publicKey"), e.optInt("port")) })
     }
 }
 
@@ -97,8 +126,10 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
             .filterKeys { it !in deleted }.map { (email, found) ->
                 // The newest edit wins, wherever it was made: in this app or in one of the panels.
                 val c = found.maxBy { it.second.updatedAt }.second
-                User(email, c.uuid, c.subId, c.expiry, c.enable, c.group, found.sumOf { it.second.used }, found.mapTo(HashSet()) { it.first },
-                    Access.decode(c.comment), c.resetDay, found.associate { it.first to it.second.used })
+                // A panel switches a person off when the limit runs out; that is not the administrator's switch.
+                val enable = found.filterNot { it.second.depleted }.maxByOrNull { it.second.updatedAt }?.second?.enable ?: true
+                User(email, c.uuid, c.subId, c.expiry, enable, c.group, found.sumOf { it.second.used }, found.mapTo(HashSet()) { it.first },
+                    Access.decode(c.comment), c.resetDay, found.associate { it.first to it.second.used }, (c.limit / GIB).toInt())
             }.sortedBy { it.email.lowercase() }
 
     fun newUser(email: String, expiry: Long, group: String, access: Access = Access(), resetDay: Int = 0): User {
@@ -117,13 +148,17 @@ class Fleet(private val servers: List<Server>, private val deleted: Set<String> 
             val panel = api(server)
             deleted.filter { it in existing }.forEach { email -> attempt(server, email, problems) { panel.delete(email); existing.remove(email); changed++ } }
             users.filter { it.email !in deleted }.forEach { u ->
-                val want = PanelClient(u.email, u.uuid, u.subId, u.expiry, u.enable, u.group, 0, 0, u.access.encode(), u.resetDay); val have = existing[u.email]
+                val want = PanelClient(u.email, u.uuid, u.subId, u.expiry, u.enable, u.group, 0, 0, u.access.encode(), u.resetDay, u.limitBytes); val have = existing[u.email]
                 if (!u.access.allows(server)) {
                     // The person may not use this server any more.
                     if (have != null) attempt(server, u.email, problems) { panel.delete(u.email); existing.remove(u.email); changed++ }
                 } else if (have == null) { if (!skip(u, server)) attempt(server, u.email, problems) { panel.create(want); existing[u.email] = want; changed++ } }
-                else if (have.expiry != u.expiry || have.enable != u.enable || have.group != u.group || have.comment != want.comment || have.resetDay != u.resetDay)
-                    attempt(server, u.email, problems) { panel.update(want); existing[u.email] = want; changed++ }
+                else if (have.expiry != u.expiry || (have.enable != u.enable && !(have.depleted && u.enable && have.limit == want.limit)) || have.group != u.group ||
+                    have.comment != want.comment || have.resetDay != u.resetDay || have.limit != want.limit) {
+                    // A depleted person stays off until the reset, unless the limit itself changed.
+                    val send = if (have.depleted && u.enable && have.limit == want.limit) want.copy(enable = false) else want
+                    attempt(server, u.email, problems) { panel.update(send); existing[u.email] = send.copy(used = have.used); changed++ }
+                }
             }
             val hasWdtt = runCatching { panel.status().wdttRunning }.getOrDefault(false)
             if (hasWdtt) {

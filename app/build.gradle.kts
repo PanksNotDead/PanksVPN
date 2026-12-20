@@ -7,8 +7,8 @@ plugins {
 }
 
 // The embedded WDTT engine is v22; its server migration logic needs a code of at least 22.
-val appVersionName = "1.5.1"
-val appVersionCode = 10501
+val appVersionName = "1.6.0"
+val appVersionCode = 10600
 
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
@@ -313,6 +313,8 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.85.2")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.4")
+    "adminImplementation"("androidx.biometric:biometric:1.1.0")
+    "adminImplementation"("androidx.fragment:fragment-ktx:1.8.5")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260522")
 }

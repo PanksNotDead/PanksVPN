@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -159,6 +160,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     val state by repo.state.collectAsStateWithLifecycle()
     val broken by repo.loadError.collectAsStateWithLifecycle()
     val link by Connection.ui.collectAsStateWithLifecycle(ConnectionUi())
+    val wdttNotice by Connection.wdttNotice.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val latency = remember { mutableStateMapOf<String, Long?>() }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -259,6 +261,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
             onServerRouting = { on -> work { repo.edit { it.copy(serverRouting = on) } } },
             onApps = { if (link.phase != Phase.OFF) appliedRouting = state.routing; apps = true },
             onFailover = { on -> work { repo.edit { it.copy(autoFailover = on) } } }, rulesNote = link.rules, onLogs = { logs = true },
+            onReport = { Report.share(context, Report.text(context, state, link)) },
             onWdtt = link.phase != Phase.OFF && state.allNodes.firstOrNull { it.id == link.nodeId }?.kind == NodeKind.WDTT)
         else LazyColumn(Modifier.fillMaxSize().padding(inner), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -271,6 +274,7 @@ private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
                     }
                 }
             }
+            if (wdttNotice.isNotBlank()) item { Notice(wdttNotice) }
             if (broken) item { Notice("Сохранённые серверы не удалось прочитать. Добавьте подписку заново.") }
             if (state.allNodes.isEmpty()) item {
                 Notice("Серверов пока нет. Добавьте ссылку подписки или отсканируйте QR-код через «+».")
@@ -501,6 +505,7 @@ private fun SettingsScreen(
     modifier: Modifier, connected: Boolean, failover: Boolean, routing: AppRouting,
     serverRouting: Boolean, serverRules: String?, onServerRouting: (Boolean) -> Unit,
     onApps: () -> Unit, onFailover: (Boolean) -> Unit, rulesNote: String = "", onWdtt: Boolean = false, onLogs: () -> Unit = {},
+    onReport: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val store = remember { SettingsStore(context) }
@@ -515,7 +520,7 @@ private fun SettingsScreen(
             Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Переходить на другой сервер", style = MaterialTheme.typography.titleMedium)
-                    Text("Если выбранный сервер перестал отвечать, приложение подключится к следующему из той же подписки. Для VLESS и других протоколов Xray.",
+                    Text("Если выбранный сервер перестал отвечать, приложение подключится к следующему из той же подписки: VLESS к VLESS, WDTT к WDTT.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp)); Switch(failover, onFailover)
@@ -563,6 +568,16 @@ private fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
+        Surface(onClick = onReport, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), modifier = Modifier.testTag("report")) {
+            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Отправить отчёт", style = MaterialTheme.typography.titleMedium)
+                    Text("Версия, модель телефона, состояние подключения и журнал WDTT одним сообщением — в чат или на почту администратору. Ключи и ссылки скрыты.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.Send, null)
             }
         }
         UpdateCard()

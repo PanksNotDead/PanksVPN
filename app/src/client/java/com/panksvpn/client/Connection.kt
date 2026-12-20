@@ -27,6 +27,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.wdtt.plus.ConnectionIssueKind
+import com.wdtt.plus.TunnelStopReason
 
 enum class Phase { OFF, CONNECTING, ON, UNSTABLE }
 data class ConnectionUi(
@@ -44,6 +54,10 @@ object Connection {
     private val wdttNode = MutableStateFlow("")
     private val mutex = Mutex()
     private var registered = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile private var watchdog: Job? = null
+    /** What the automatic switch between WDTT servers did last, for the main screen. */
+    val wdttNotice = MutableStateFlow("")
 
     fun attach(context: Context) {
         val app = context.applicationContext
@@ -53,6 +67,7 @@ object Connection {
                 override fun onReceive(c: Context, intent: Intent) { xray.value = XrayVpnService.read(intent) }
             }, IntentFilter(app.packageName + XrayVpnService.STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
             wdttNode.value = app.getSharedPreferences("panks-connection", Context.MODE_PRIVATE).getString("wdtt", "").orEmpty()
+            QuickToggle.watch(app)
         }
         // The service may have been running longer than this screen; ask it for the current state.
         app.sendBroadcast(Intent(app.packageName + XrayVpnService.QUERY).setPackage(app.packageName))
@@ -89,6 +104,7 @@ object Connection {
     suspend fun connect(context: Context, node: Node, state: ClientState) = mutex.withLock {
         val app = context.applicationContext
         val routing = state.routing
+        watchdog?.cancel(); wdttNotice.value = ""
         if (node.kind == NodeKind.XRAY) {
             val rules = withContext(Dispatchers.IO) { GeoStore(app).rules(state.routingFor(node)) }
             stopWdtt(app)
@@ -97,12 +113,77 @@ object Connection {
             val intent = prepareWdtt(app, node, routing)
             stopXray(app); stopWdtt(app)
             ContextCompat.startForegroundService(app, intent)
+            watch(app, state.failoverOrder(node), state.routing)
         }
     }
 
-    suspend fun disconnect(context: Context) = mutex.withLock {
-        val app = context.applicationContext
-        stopXray(app); stopWdtt(app)
+    suspend fun disconnect(context: Context) {
+        watchdog?.cancel(); wdttNotice.value = ""
+        mutex.withLock {
+            val app = context.applicationContext
+            stopXray(app); stopWdtt(app)
+        }
+    }
+
+    /**
+     * WDTT has no failover of its own: when the server stops answering, the next WDTT server of the same
+     * subscription takes over. Problems on the VK side are the same for every server, so they never cause a switch.
+     */
+    private fun watch(app: Context, plan: List<Node>, routing: AppRouting) {
+        if (plan.size < 2) return
+        watchdog = scope.launch {
+            var index = 0
+            while (isActive) {
+                if (!failed(app)) return@launch
+                index++
+                if (index >= plan.size) {
+                    wdttNotice.value = "Ни один сервер WDTT не ответил"
+                    return@launch
+                }
+                val next = plan[index]
+                wdttNotice.value = "Сервер не отвечал, переключено на ${next.name}"
+                mutex.withLock {
+                    val intent = runCatching { prepareWdtt(app, next, routing) }.getOrElse { return@launch }
+                    stopWdtt(app)
+                    ContextCompat.startForegroundService(app, intent)
+                }
+            }
+        }
+    }
+
+    private val vkSide = setOf(ConnectionIssueKind.ACCESS, ConnectionIssueKind.VK_GUEST_AUTH_REQUIRED, ConnectionIssueKind.VK_MODE_SETTINGS, ConnectionIssueKind.PROXY_PORT_IN_USE)
+    private val serverFailures = setOf(TunnelStopReason.CriticalError, TunnelStopReason.NetworkRecoveryFailed, TunnelStopReason.RestoreFailed)
+
+    /** Waits until the current WDTT server looks dead (true), or until watching makes no sense any more (false). */
+    private suspend fun failed(app: Context): Boolean {
+        delay(5_000) // The engine needs a moment to report that it started.
+        var badSince = 0L; var upSince = 0L
+        while (true) {
+            val now = System.currentTimeMillis()
+            val issue = TunnelManager.connectionIssue.value
+            val stopped = !TunnelManager.running.value && TunnelManager.transition.value == TunnelTransition.IDLE
+            if (stopped) {
+                val reason = TunnelManager.lastStopReason.value
+                return reason in serverFailures && issue?.kind !in vkSide
+            }
+            val up = TunnelManager.vpnInterfaceUp.value && TunnelManager.activeWorkers.value > 0
+            when {
+                // The server answered; from now on only the engine giving up counts.
+                TunnelManager.lastHandshakeAt.value > 0 -> { badSince = 0; upSince = 0 }
+                issue?.kind in vkSide || !online(app) -> { badSince = 0; upSince = 0 }
+                !up -> { upSince = 0; if (badSince == 0L) badSince = now else if (now - badSince > 60_000) return true }
+                else -> { badSince = 0; if (upSince == 0L) upSince = now else if (now - upSince > 90_000) return true }
+            }
+            delay(5_000)
+        }
+    }
+
+    private fun online(app: Context): Boolean {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return true
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.any { n ->
+            cm.getNetworkCapabilities(n)?.let { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } == true
+        }
     }
 
     private suspend fun prepareWdtt(app: Context, node: Node, routing: AppRouting): Intent {

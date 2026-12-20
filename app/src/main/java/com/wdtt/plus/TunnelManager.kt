@@ -1216,6 +1216,8 @@ object TunnelManager {
     val trafficStatus = MutableStateFlow<ClientTrafficStatus?>(null)
     /** Last WireGuard handshake round trip through the whole WDTT path, in ms. */
     val handshakeRttMs = MutableStateFlow<Long?>(null)
+    /** When the last WireGuard handshake with the server completed, 0 before the first one. */
+    val lastHandshakeAt = MutableStateFlow(0L)
     val vpnSlotYieldRequested = MutableStateFlow(false)
     @Volatile
     internal var vpnSlotYieldStopReason = TunnelStopReason.VpnStoppedExternally
@@ -2385,13 +2387,14 @@ object TunnelManager {
             try {
                 var lastResetTime = System.currentTimeMillis()
                 handshakeRttMs.value = null
+                lastHandshakeAt.value = 0L
 
                 reader.forEachLine { line ->
                     // Output buffered by a process that has just been replaced must
                     // not poison the recovery state of the new transport generation.
                     if (!isActive || process !== observedProcess) return@forEachLine
                     if (line.startsWith("WG_RTT|")) {
-                        line.substringAfter('|').trim().toLongOrNull()?.let { handshakeRttMs.value = it }
+                        line.substringAfter('|').trim().toLongOrNull()?.let { handshakeRttMs.value = it; lastHandshakeAt.value = System.currentTimeMillis() }
                         return@forEachLine
                     }
                     if (line.startsWith("TEAMS_READY|")) {

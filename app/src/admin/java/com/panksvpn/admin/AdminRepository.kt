@@ -13,6 +13,9 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import com.panksvpn.admin.core.Access
 import com.panksvpn.admin.core.AdminCodec
+import com.panksvpn.admin.core.Backup
+import com.panksvpn.admin.core.TrafficHistory
+import java.time.LocalDate
 import com.panksvpn.admin.core.Countries
 import com.panksvpn.admin.core.AdminState
 import com.panksvpn.admin.core.Fleet
@@ -26,6 +29,8 @@ import com.panksvpn.admin.core.PanelHttp
 import com.panksvpn.admin.core.PanelStatus
 import com.panksvpn.admin.core.Server
 import com.panksvpn.admin.core.RoutingPresets
+import com.panksvpn.admin.core.RuExit
+import com.panksvpn.admin.core.shellEnv
 import com.panksvpn.admin.core.SyncReport
 import com.panksvpn.admin.core.User
 import com.wdtt.plus.SecureStringStore
@@ -126,6 +131,7 @@ class AdminRepository private constructor(private val context: Context) {
         }.toMap()
         // Clients of a server that went down are kept from the last answer, so people do not vanish from the list.
         live.value = results.mapValues { (id, new) -> if (new.clients == null) Live(null, live.value[id]?.clients, new.error) else new }
+        runCatching { recordTraffic(servers, results) }
         // Once per run every reachable server gets the current names and routing rules, without waiting for «Синхронизировать».
         val fresh = servers.filter { it.id !in settled && it.pendingCert.isEmpty() && results[it.id]?.status != null }
         if (fresh.isNotEmpty()) withContext(Dispatchers.IO) {
@@ -137,6 +143,64 @@ class AdminRepository private constructor(private val context: Context) {
     }
 
     private val settled = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    // ---- Traffic per day ----
+
+    private val historyFile = AtomicFile(File(context.noBackupFilesDir, "panks-traffic.json"))
+    private val historyLock = Mutex()
+    private var historyLoaded = false
+    /** Traffic per day of servers and people; a new object after every change, so screens redraw. */
+    val history = MutableStateFlow(TrafficHistory())
+
+    private suspend fun recordTraffic(servers: List<Server>, results: Map<String, Live>) = historyLock.withLock {
+        withContext(Dispatchers.IO) {
+            val h = if (historyLoaded) history.value else runCatching { TrafficHistory.decode(historyFile.readFully().decodeToString()) }.getOrElse { TrafficHistory() }
+            historyLoaded = true
+            val day = LocalDate.now(); val alive = HashSet<String>()
+            servers.forEach { server ->
+                val live = results[server.id] ?: return@forEach
+                live.status?.let { st -> TrafficHistory.server(server.id).also { alive += it; h.record(day, it, st.sent + st.received) } }
+                live.clients?.forEach { c -> TrafficHistory.user(c.email, server.id).also { alive += it; h.record(day, it, c.used) } }
+            }
+            // Servers that did not answer keep their counters for the next reading.
+            servers.filter { results[it.id]?.status == null }.forEach { s -> alive += TrafficHistory.server(s.id); live.value[s.id]?.clients?.forEach { alive += TrafficHistory.user(it.email, s.id) } }
+            h.trim(day, alive = alive)
+            val out = historyFile.startWrite()
+            try { out.write(h.encode().toByteArray()); historyFile.finishWrite(out) } catch (e: Exception) { historyFile.failWrite(out); throw e }
+            history.value = TrafficHistory.decode(h.encode())
+        }
+    }
+
+    // ---- Backup ----
+
+    /** Everything the app knows about the servers, locked with [password]. */
+    suspend fun exportBackup(password: String): ByteArray { load(); return withContext(Dispatchers.Default) { Backup.encrypt(AdminCodec.encode(stored.value), password) } }
+
+    /** Replaces the app's servers and settings with the backup's. Throws [Backup.WrongPassword]. */
+    suspend fun importBackup(data: ByteArray, password: String): Int {
+        val restored = withContext(Dispatchers.Default) { AdminCodec.decode(Backup.decrypt(data, password)) }
+        edit { restored }
+        loadError.value = false; settled.clear(); live.value = emptyMap()
+        runCatching { refresh() }
+        return restored.servers.size
+    }
+
+    // ---- Replacing a server ----
+
+    /**
+     * Server [newId] takes over from [oldId]: people limited to the old server get the new one instead,
+     * everyone else already has every server. With [removeOld] the old server leaves the app.
+     */
+    suspend fun replaceServer(oldId: String, newId: String, removeOld: Boolean): SyncReport {
+        refresh()
+        val old = stored.value.servers.first { it.id == oldId }; val new = stored.value.servers.first { it.id == newId }
+        if (old.domain == new.domain) throw PanelException("Выберите другой сервер")
+        val users = users(stored.value, live.value).map { u ->
+            if (old.domain !in u.access.domains) u else u.copy(access = u.access.copy(domains = u.access.domains - old.domain + new.domain))
+        }
+        if (removeOld) { edit { it.copy(servers = it.servers.filter { s -> s.id != oldId }) }; live.value = live.value - oldId }
+        return sync(users)
+    }
 
     private fun fleet(s: AdminState = stored.value) = Fleet(s.servers, s.deleted, ::api)
 
@@ -171,12 +235,12 @@ class AdminRepository private constructor(private val context: Context) {
         }
     }
 
-    suspend fun addUsers(names: List<String>, expiry: Long, group: String, access: Access = Access(), resetDay: Int = 0): SyncReport {
+    suspend fun addUsers(names: List<String>, expiry: Long, group: String, access: Access = Access(), resetDay: Int = 0, limitGb: Int = 0): SyncReport {
         if (stored.value.servers.isEmpty()) throw PanelException("Сначала добавьте сервер")
         refresh()
         val known = users(stored.value, live.value)
         names.firstOrNull { n -> known.any { it.email.equals(n, true) } }?.let { throw PanelException("Пользователь «$it» уже есть") }
-        val fresh = names.distinct().map { fleet().newUser(it, expiry, group, access, resetDay) }
+        val fresh = names.distinct().map { fleet().newUser(it, expiry, group, access, resetDay).copy(limitGb = limitGb.coerceAtLeast(0)) }
         edit { it.copy(deleted = it.deleted - names.toSet()) }
         return sync(known + fresh)
     }
@@ -184,7 +248,7 @@ class AdminRepository private constructor(private val context: Context) {
     suspend fun change(changed: List<User>): SyncReport {
         refresh()
         val byName = changed.associateBy { it.email }
-        return sync(users(stored.value, live.value).map { byName[it.email]?.let { c -> it.copy(expiry = c.expiry, enable = c.enable, group = c.group, access = c.access, resetDay = c.resetDay) } ?: it })
+        return sync(users(stored.value, live.value).map { byName[it.email]?.let { c -> it.copy(expiry = c.expiry, enable = c.enable, group = c.group, access = c.access, resetDay = c.resetDay, limitGb = c.limitGb) } ?: it })
     }
 
     /** Name, country and reset day of a server; clients see the new name after the next subscription update. */
@@ -268,7 +332,7 @@ class AdminRepository private constructor(private val context: Context) {
 
     private fun quote(v: String) = "'" + v.replace("'", "'\\''") + "'"
 
-    private fun runInstaller(session: Session, form: InstallForm, config: String, files: Map<String, () -> java.io.InputStream>, onStep: (Int, String) -> Unit): InstallOutput {
+    private fun runInstaller(session: Session, form: InstallForm, config: String, files: Map<String, () -> java.io.InputStream>, onStep: (Int, String) -> Unit, script: String = "install-server.sh"): InstallOutput {
         val dir = "/tmp/panksvpn-" + UUID.randomUUID()
         onStep(1, "Загружаю файлы на сервер")
         val sftp = session.openChannel("sftp") as ChannelSftp
@@ -286,7 +350,7 @@ class AdminRepository private constructor(private val context: Context) {
         val output = InstallOutput(onStep)
         val channel = session.openChannel("exec") as ChannelExec
         // The sudo password goes through standard input: a command line is visible to every user of the server.
-        val run = "bash ${quote("$dir/install-server.sh")}"
+        val run = "bash ${quote("$dir/$script")}"
         channel.setCommand(if (form.user == "root") run else "sudo -S -p '' $run")
         val input = channel.inputStream; val stdin = channel.outputStream
         // What bash itself prints when it stops: without it a failure has no reason.
@@ -366,6 +430,59 @@ class AdminRepository private constructor(private val context: Context) {
         } catch (e: IOException) { throw PanelException("Связь с сервером прервалась, но обновление продолжается на сервере само. Подождите пару минут и нажмите «Синхронизировать»") }
         catch (e: JSchException) { throw PanelException("SSH-сервер не запустил обновление") } finally { session.disconnect() }
     }
+
+    // ---- Russian exit ----
+
+    private fun ruScript(session: Session, user: String, password: String, config: String, onStep: (Int, String) -> Unit): JSONObject {
+        val output = runInstaller(session, InstallForm(user = user, password = password), config, mapOf("ru-exit.sh" to { context.assets.open("ru-exit.sh") }), onStep, "ru-exit.sh")
+        output.error?.let { throw PanelException(it) }
+        return output.json ?: throw PanelException("Сервер не сообщил результат. Подробности на сервере: /var/log/panksvpn-install.log")
+    }
+
+    /** Sets up the clean server in Russia as the exit for Russian sites. */
+    suspend fun installExit(host: String, port: Int, user: String, password: String, hostKey: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
+        val session = connect(host.trim(), port, user.trim(), password, hostKey)
+        try {
+            val j = ruScript(session, user.trim(), password, shellEnv("ROLE" to "exit", "MODE" to "install"), onStep)
+            edit { it.copy(exit = RuExit(host.trim(), port, user.trim(), hostKey, j.getString("publicKey"), j.getInt("port"))) }
+        } catch (e: IOException) { throw PanelException("Связь с РФ-сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
+    }
+
+    /** The exit's own connection: its key was confirmed when it was set up. */
+    private fun exitSession(exit: RuExit, password: String): Session = try { connect(exit.host, exit.sshPort, exit.sshUser, password, exit.hostKey) }
+        catch (e: UnknownHostKey) { throw PanelException("Ключ РФ-сервера изменился с момента установки. Если вы переустанавливали его систему, установите выход заново") }
+
+    /** Russian sites from this server's WDTT clients go out through the exit. */
+    suspend fun linkExit(server: Server, password: String, hostKey: String, exitPassword: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
+        val exit = stored.value.exit?.takeIf { it.ready } ?: throw PanelException("Сначала установите РФ-сервер")
+        val ip = server.ruIp.ifBlank { stored.value.nextRuIp() }
+        val key = run {
+            val session = connect(server.sshHost, server.sshPort, server.sshUser, password, hostKey)
+            try {
+                ruScript(session, server.sshUser, password, shellEnv("ROLE" to "link", "MODE" to "link", "EXIT_HOST" to exit.host, "EXIT_PORT" to exit.port.toString(),
+                    "EXIT_KEY" to exit.publicKey, "LOCAL_IP" to ip), onStep).getString("publicKey")
+            } catch (e: IOException) { throw PanelException("Связь с сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
+        }
+        val session = exitSession(exit, exitPassword)
+        try { ruScript(session, exit.sshUser, exitPassword, shellEnv("ROLE" to "exit", "MODE" to "peer", "PEER_KEY" to key, "PEER_IP" to ip), onStep) }
+        catch (e: IOException) { throw PanelException("Связь с РФ-сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
+        edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(ruIp = ip, hostKey = hostKey) else it }) }
+    }
+
+    /** Russian sites leave from the server itself again. The exit is told too when its password is given. */
+    suspend fun unlinkExit(server: Server, password: String, hostKey: String, exitPassword: String, onStep: (Int, String) -> Unit) = withContext(Dispatchers.IO) {
+        val session = connect(server.sshHost, server.sshPort, server.sshUser, password, hostKey)
+        try { ruScript(session, server.sshUser, password, shellEnv("ROLE" to "link", "MODE" to "unlink"), onStep) }
+        catch (e: IOException) { throw PanelException("Связь с сервером прервалась. Попробуйте ещё раз") } finally { session.disconnect() }
+        val exit = stored.value.exit
+        if (exit != null && exitPassword.isNotEmpty() && server.ruIp.isNotEmpty()) runCatching {
+            val s = exitSession(exit, exitPassword)
+            try { ruScript(s, exit.sshUser, exitPassword, shellEnv("ROLE" to "exit", "MODE" to "unpeer", "PEER_IP" to server.ruIp), onStep) } finally { s.disconnect() }
+        }
+        edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(ruIp = "", hostKey = hostKey) else it }) }
+    }
+
+    suspend fun forgetExit() = edit { it.copy(exit = null) }
 
     suspend fun rememberKey(server: Server, key: String) = edit { s -> s.copy(servers = s.servers.map { if (it.id == server.id) it.copy(hostKey = key) else it }) }
 

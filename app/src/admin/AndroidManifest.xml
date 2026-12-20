@@ -33,6 +33,11 @@
         <service android:name="com.wdtt.plus.QuickToggleTileService" tools:node="remove" />
         <service android:name="com.wdtt.plus.SafeGoBackend$VpnService" tools:node="remove" />
 
+        <service
+            android:name="com.panksvpn.admin.AlertJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <activity
             android:name="com.panksvpn.admin.AdminActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"

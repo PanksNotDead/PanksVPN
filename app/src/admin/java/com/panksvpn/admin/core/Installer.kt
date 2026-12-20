@@ -33,6 +33,7 @@ data class InstallForm(
 
     override fun toString() = "InstallForm($domain)"
 
+
     companion object {
         private val RESERVED = setOf(80, 443, 8443)
         private val HOST = Regex("[A-Za-z0-9.:-]{3,253}")
@@ -41,12 +42,17 @@ data class InstallForm(
     }
 }
 
+/** Shell variables for config.env, each value quoted so that nothing in it is run. */
+fun shellEnv(vararg pairs: Pair<String, String>): String = pairs.joinToString("\n", postfix = "\n") { (k, v) -> "$k='" + v.replace("'", "'\\''") + "'" }
+
 class InstallResult(val panelUrl: String, val token: String, val username: String, val password: String, val cert: String)
 
 /** Reads the installer's output line by line. */
 class InstallOutput(private val onStep: (Int, String) -> Unit) {
     var error: String? = null; private set
     var result: InstallResult? = null; private set
+    /** The result line as it came, for scripts other than the installer. */
+    var json: JSONObject? = null; private set
 
     fun line(raw: String) {
         val line = raw.trim()
@@ -55,6 +61,7 @@ class InstallOutput(private val onStep: (Int, String) -> Unit) {
             line.startsWith("PANKS_ERROR|") -> if (error == null) error = line.substringAfter('|')
             line.startsWith("PANKS_RESULT|") -> result = runCatching {
                 val j = JSONObject(String(Base64.getDecoder().decode(line.substringAfter('|'))))
+                json = j
                 InstallResult(j.optString("panelUrl"), j.optString("token"), j.optString("username"), j.optString("password"), j.optString("cert"))
             }.getOrNull()
         }
