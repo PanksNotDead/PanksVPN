@@ -22,7 +22,7 @@ NET=10.77.77
 WDTT_NET=10.66.66.0/24
 MARK=0x5052
 TABLE=5052
-LIST_URL=https://raw.githubusercontent.com/herrbischoff/country-ip-blocks/master/ipv4/ru.cidr
+LIST_URL=https://raw.githubusercontent.com/ipverse/rir-ip/master/country/ru/ipv4-aggregated.txt
 
 say() { echo "PANKS|$1|$2"; echo "== $2" >> "$LOG"; }
 die() { trap - ERR; echo "PANKS_ERROR|$1"; echo "ERROR: $1" >> "$LOG"; exit 1; }
