@@ -43,7 +43,7 @@ object PaymentReminders {
         val open = PendingIntent.getActivity(context, 0, Intent(context, AdminActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         val text = "Сервер «${w.item.title}» оплачен ещё на ${Deadlines.left(w.lead)}. Продлите аренду у хостера."
         if (NotificationManagerCompat.from(context).areNotificationsEnabled()) runCatching {
-            manager.notify(w.item.id.hashCode(), NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_panks_status)
+            manager.notify(w.item.id.hashCode(), NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification_icon)
                 .setContentTitle("Скоро оплата сервера").setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(open).setAutoCancel(true).build())
         }
