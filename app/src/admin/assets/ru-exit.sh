@@ -48,6 +48,9 @@ need() {
 
 uplink() { ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}'; }
 
+# The last words of wg-quick, for the message in the app.
+wg_reason() { journalctl -u "wg-quick@$IFACE" -n 30 --no-pager -o cat 2>/dev/null | grep -vE '^\[#\]|Starting|Failed to start|Main process exited|Failed with result' | tail -n 2 | tr '\n' ' ' | cut -c1-300; }
+
 valid_key() { [[ "$1" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$ ]]; }
 
 keys() {
@@ -94,7 +97,7 @@ EOF
     sysctl -q -p /etc/sysctl.d/99-panksvpn.conf > /dev/null 2>&1 || true
     if command -v ufw > /dev/null && ufw status | grep -q "Status: active"; then quiet ufw allow "$port"/udp || true; fi
     quiet systemctl enable wg-quick@$IFACE
-    quiet systemctl restart wg-quick@$IFACE || die "WireGuard не запустился"
+    quiet systemctl restart wg-quick@$IFACE || die "WireGuard не запустился: $(wg_reason)"
     say 100 "Выход готов"
     result "{\"publicKey\":\"$pub\",\"port\":$port}"
     ;;
@@ -191,7 +194,7 @@ EOF
     quiet systemctl daemon-reload
     quiet systemctl enable --now panks-ru-list.timer
     quiet systemctl enable wg-quick@$IFACE
-    quiet systemctl restart wg-quick@$IFACE || die "WireGuard не запустился"
+    quiet systemctl restart wg-quick@$IFACE || die "WireGuard не запустился: $(wg_reason)"
     say 100 "Российские сайты пойдут через выход"
     result "{\"publicKey\":\"$pub\"}"
     ;;

@@ -7,12 +7,14 @@ set -euo pipefail
 set -x
 root="$(cd "$(dirname "$0")/.." && pwd)"
 RU=77.88.8.8 # Yandex DNS: in the list of Russian addresses.
-fail() { echo "AssertionError: $1" >&2; sudo tail -n 30 /var/log/panksvpn-install.log >&2 || true; sudo wg show >&2 || true; sudo ip rule >&2 || true; exit 1; }
+fail() { echo "AssertionError: $1" >&2; sudo tail -n 30 /var/log/panksvpn-install.log >&2 || true; sudo journalctl -u wg-quick@panks-ru -n 30 --no-pager >&2 || true; sudo wg show >&2 || true; sudo ip rule >&2 || true; exit 1; }
 run() { # key=value ...: runs ru-exit.sh with these settings, prints its output
   local dir; dir="$(mktemp -d)"; cp "$root/app/src/admin/assets/ru-exit.sh" "$dir/"
   : > "$dir/config.env"; for kv in "$@"; do printf "%s='%s'\n" "${kv%%=*}" "${kv#*=}" >> "$dir/config.env"; done
-  sudo bash "$dir/ru-exit.sh"
+  local out; out="$(sudo bash "$dir/ru-exit.sh" 2>&1)" || true
+  echo "$out"
   [ ! -e "$dir" ] || fail "ru-exit.sh left $dir behind"
+  if [ -z "${EXPECT_ERROR:-}" ] && grep -q '^PANKS_ERROR|' <<< "$out"; then fail "ru-exit.sh $*: $(grep '^PANKS_ERROR|' <<< "$out")"; fi
 }
 result() { grep '^PANKS_RESULT|' | cut -d'|' -f2 | base64 -d; }
 field() { python3 -c "import json,sys; print(json.load(sys.stdin)['$1'])"; }
@@ -95,6 +97,6 @@ out="$(run ROLE=exit MODE=install)"
 sudo wg show panks-ru peers | grep -q "$peer" || fail "a second install lost the peers"
 run ROLE=exit MODE=unpeer PEER_IP=10.77.77.5 > /dev/null
 ! sudo wg show panks-ru peers | grep -q "$peer" || fail "the peer was not removed"
-out="$(run ROLE=exit MODE=peer PEER_KEY="not-a-key" PEER_IP=10.77.77.6 || true)"
+out="$(EXPECT_ERROR=1 run ROLE=exit MODE=peer PEER_KEY="not-a-key" PEER_IP=10.77.77.6)"
 grep -q "PANKS_ERROR|" <<< "$out" || fail "a bad key was accepted"
 echo "OK exit"
