@@ -4,6 +4,7 @@
 #     another namespace, and leaves with the tunnel address; other addresses go out directly. Then unlink cleans up.
 #  2. Exit role: install, a second install keeps the key and port, peer and unpeer change the WireGuard peers.
 set -euo pipefail
+set -x
 root="$(cd "$(dirname "$0")/.." && pwd)"
 RU=77.88.8.8 # Yandex DNS: in the list of Russian addresses.
 fail() { echo "AssertionError: $1" >&2; sudo tail -n 30 /var/log/panksvpn-install.log >&2 || true; sudo wg show >&2 || true; sudo ip rule >&2 || true; exit 1; }
@@ -27,7 +28,7 @@ sudo ip addr add 192.168.77.1/30 dev vrx; sudo ip link set vrx up
 sudo ip netns exec rx sh -c "ip addr add 192.168.77.2/30 dev vrx-in && ip link set vrx-in up && ip link set lo up && ip addr add $RU/32 dev lo"
 rxkey="$(wg genkey)"; rxpub="$(printf '%s' "$rxkey" | wg pubkey)"
 sudo ip netns exec rx ip link add wg0 type wireguard
-sudo ip netns exec rx sh -c "printf '%s' '$rxkey' > /tmp/rx.key && wg set wg0 listen-port 51900 private-key /tmp/rx.key && ip addr add 10.77.77.1/24 dev wg0 && ip link set wg0 up"
+sudo ip netns exec rx bash -c "wg set wg0 listen-port 51900 private-key <(printf '%s' '$rxkey') && ip addr add 10.77.77.1/24 dev wg0 && ip link set wg0 up"
 cat > /tmp/who.py <<'PY'
 import http.server
 class H(http.server.BaseHTTPRequestHandler):

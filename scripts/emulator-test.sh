@@ -161,6 +161,11 @@ PY
   no_crash "$PKG"
   echo "OK subscription card, routing rules and ping"
 fi
+# The one-tap switch of the widget, tile and shortcuts: switching off when nothing runs must simply close.
+adb shell am start -W -a com.wdtt.plus.action.DISCONNECT -n "$PKG/com.panksvpn.client.PanksControlActivity" > /dev/null; sleep 3
+no_crash "$PKG"
+adb shell dumpsys package "$PKG" | grep -q "PanksTileService" || fail "the quick-settings tile is not registered"
+echo "OK one-tap switch"
 # The admin app installs over real SSH on this disposable machine. The domain does not exist, so the installer must
 # stop at the DNS check and the app must show its reason.
 ROOTPW="t$(openssl rand -hex 8)"; echo "root:$ROOTPW" | sudo chpasswd
@@ -172,6 +177,8 @@ adb install -r "$2"; adb shell pm grant com.panksvpn.admin android.permission.PO
 adb shell am start -W -n com.panksvpn.admin/.AdminActivity
 wait_text "Серверов пока нет"; adb exec-out screencap -p > "$OUT/7-admin.png"
 tap "Пользователи"; wait_text "Сначала добавьте сервер"; tap "Серверы"; wait_text "Серверов пока нет"
+tap "Ещё"; wait_text "Сохранить резервную копию"; wait_text "Вход по отпечатку или PIN"; wait_text "Уведомлять о проблемах серверов"
+adb shell input keyevent KEYCODE_BACK; sleep 1; wait_text "Серверов пока нет"
 tap "Установить новый сервер"; wait_text "Доступ к серверу"
 read -r W H <<< "$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')"
 find_text() { for _ in $(seq 1 12); do ui; grep -qF "\"$1\"" "$OUT/ui.xml" && return 0; adb shell input swipe $((W / 2)) $((H * 7 / 10)) $((W / 2)) $((H * 4 / 10)) 400; sleep 1; done; fail "no \"$1\" on the form"; }
